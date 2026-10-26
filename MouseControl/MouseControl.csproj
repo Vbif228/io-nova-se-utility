@@ -11,7 +11,9 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyName>MouseControl</AssemblyName>
     <RootNamespace>MouseControl</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <AssemblyTitle>Mouse Control</AssemblyTitle>
     <Product>Mouse Control for IO Nova SE</Product>
   </PropertyGroup>

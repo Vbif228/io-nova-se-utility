@@ -1,5 +1,5 @@
 #define MyAppName "Mouse Control"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Mouse Control Team"
 #define MyAppExeName "MouseControl.exe"
 
