@@ -283,8 +283,8 @@ namespace MouseControl.Tests
             Assert.Equal(0x8D, report[13]);
             Assert.Equal(0x01, report[21]);
 
-            // Profile index in byte 24 (Profile 1 = 0x01 per Mouse.exe at 0x4142c8):
-            Assert.Equal(1, report[24]);
+            // Active DPI stage in byte 24 (Stage 2 = 0x02 per Mouse.exe at 0x4142c8):
+            Assert.Equal(2, report[24]);
 
             // Stage colors in bytes 25..48 (Stage 1: #EF4444 -> 0xEF, 0x44, 0x44)
             Assert.Equal(0xEF, report[25]);
@@ -463,6 +463,28 @@ namespace MouseControl.Tests
 
             // Second consecutive report confirms real discharge
             notifier.ProcessBatteryUpdate(15, isCharging: false, isConnected: true);
+        }
+
+        [Theory]
+        [InlineData(1, 1)]
+        [InlineData(2, 2)]
+        [InlineData(3, 3)]
+        [InlineData(4, 4)]
+        [InlineData(5, 5)]
+        [InlineData(6, 6)]
+        [InlineData(0, 1)] // Clamped to 1
+        [InlineData(7, 6)] // Clamped to 6
+        public void BuildSensorReport_PreservesActiveDpiStage_WithoutResettingToStage1(int configuredStage, int expectedByte24)
+        {
+            var settings = new AppSettings
+            {
+                SensorActiveDpiStage = configuredStage,
+                SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 },
+                SensorDpiColors = new string[] { "#FFFF00", "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF" }
+            };
+
+            byte[] report = MouseDriver.BuildSensorReport(settings);
+            Assert.Equal(expectedByte24, report[24]);
         }
     }
 }

@@ -700,8 +700,12 @@ namespace MouseControl.Native
                 }
             }
 
-            // Byte 24: Profile index in OEM driver (Mouse.exe 0x4142c8: Profile 1 = 0x01)
-            report[24] = 0x01;
+            // Byte 24: Active DPI stage (1-based: 1..6) per OEM driver Mouse.exe at 0x4142c8:
+            // movzx eax, byte ptr [ecx + 0x934] (0-based stage index)
+            // inc al (1-based stage 1..6)
+            // mov byte ptr [ebp - 0x58], al (Report byte 24)
+            int activeStage = settings != null ? Math.Clamp(settings.SensorActiveDpiStage, 1, 6) : 1;
+            report[24] = (byte)activeStage;
 
             // Bytes 25..48: 8 RGB color sets (3 bytes each * 8 stages = 24 bytes)
             for (int i = 0; i < 8; i++)

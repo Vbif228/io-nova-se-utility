@@ -690,6 +690,7 @@ namespace MouseControl
             if (sender is Border border && border.Tag != null && int.TryParse(border.Tag.ToString(), out int stage))
             {
                 _selectedDpiStage = stage;
+                _settings.SensorActiveDpiStage = stage;
                 UpdateDpiStagesDisplay();
             }
         }
@@ -733,6 +734,7 @@ namespace MouseControl
 
         private void ApplySensorSettingsHardware()
         {
+            _settings.SensorActiveDpiStage = Math.Clamp(_selectedDpiStage, 1, 6);
             _settings.Save();
             var driver = ((App)Application.Current).MouseDriver;
             if (driver != null)
@@ -740,8 +742,11 @@ namespace MouseControl
                 bool hwSent = driver.SendSensorConfiguration(_settings);
                 Dispatcher.Invoke(() =>
                 {
+                    int activeDpi = (_settings.SensorDpiStages != null && _settings.SensorActiveDpiStage <= _settings.SensorDpiStages.Length)
+                        ? _settings.SensorDpiStages[_settings.SensorActiveDpiStage - 1]
+                        : 800;
                     TxtSensorApplyStatus.Text = hwSent
-                        ? "✓ Все 6 ступеней DPI успешно записаны в память мыши!"
+                        ? $"✓ Ступень {_settings.SensorActiveDpiStage} ({activeDpi} DPI) и профили успешно применены!"
                         : "✓ Настройки сохранены локально";
                     TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
                 });
