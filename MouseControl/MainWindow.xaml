@@ -692,7 +692,8 @@
                                                Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource ModernButtonStyle}"
+                                    <Button x:Name="BtnResetSensorDefaults"
+                                            Style="{StaticResource ModernButtonStyle}"
                                             Content="Сброс к заводским"
                                             Padding="12,8"
                                             Margin="0,0,8,0"

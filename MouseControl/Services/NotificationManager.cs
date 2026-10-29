@@ -56,6 +56,11 @@ namespace MouseControl.Services
                 _consecutiveLowReports = 0;
                 _lastValidBattery = percentage;
 
+                if (percentage < 100)
+                {
+                    _warnedFullCharge = false;
+                }
+
                 if (percentage >= 100 && !_warnedFullCharge)
                 {
                     _warnedFullCharge = true;

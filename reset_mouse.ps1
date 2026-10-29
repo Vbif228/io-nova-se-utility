@@ -3,16 +3,16 @@ using System;
 using System.Runtime.InteropServices;
 
 public class NativeDriver {
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
     public static extern void Set_VIDPID(int vid, int pid);
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
     public static extern int Open_FeatureDevice();
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
     public static extern int Close_FeatureDevice();
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
     public static extern int SetFeature(IntPtr buffer, int length);
 }
 "@
@@ -50,21 +50,38 @@ Write-Host "Sending Clean Default Sensor Report (Report 4)..."
 $rep4[0] = 0x04
 $rep4[1] = 0x38
 $rep4[2] = 0x01
-$rep4[3] = 0x00 # stage 1 active (0-based)
-$rep4[4] = 0x06 # 6 stages
-$rep4[5] = 0x3F # stages 1-6 enabled
+$rep4[3] = 0x00 # Angle Snapping (0 = Off per Mouse.exe 0x4141d5)
+$rep4[4] = 0x00 # Ripple Control (0 = Off per Mouse.exe 0x4141df)
+$rep4[5] = 0x3F # stages 1-6 enabled mask (0b00111111)
+$rep4[6] = 0x00
+$rep4[7] = 0x00
 
-# Steps: 400(8), 800(16), 1600(32), 3200(64), 6400(128), 11000(220)
-# Register table values: 0x07, 0x0F, 0x1F, 0x3F, 0x7F, 0xDC
-$rep4[8] = 0x07
-$rep4[9] = 0x0F
-$rep4[10] = 0x1F
-$rep4[11] = 0x3F
-$rep4[12] = 0x7F
-$rep4[13] = 0xDC
+# Stages 1-6 PAW3311 register calibrations from Mouse.exe lookup table:
+# 400 DPI (step 8) -> 0x09, flag 0
+# 800 DPI (step 16) -> 0x12, flag 0
+# 1600 DPI (step 32) -> 0x25, flag 0
+# 3200 DPI (step 64) -> 0x4B, flag 0
+# 6400 DPI (step 128) -> 0x96, flag 0
+# 12000 DPI (step 220) -> 0x8D, flag 1
+$rep4[8]  = 0x09
+$rep4[9]  = 0x12
+$rep4[10] = 0x25
+$rep4[11] = 0x4B
+$rep4[12] = 0x96
+$rep4[13] = 0x8D
+$rep4[14] = 0x00
+$rep4[15] = 0x00
 
-$rep4[19] = 0x01 # high DPI flag for stage 6 (11000)
-$rep4[24] = 0x01 # Profile 1
+$rep4[16] = 0x00
+$rep4[17] = 0x00
+$rep4[18] = 0x00
+$rep4[19] = 0x00
+$rep4[20] = 0x00
+$rep4[21] = 0x01 # high DPI flag for stage 6 (12000)
+$rep4[22] = 0x00
+$rep4[23] = 0x00
+
+$rep4[24] = 0x01 # Active DPI stage 1 (1-based)
 
 # Colors (8 stages * 3 bytes RGB):
 # 1: Yellow (255, 255, 0)

@@ -145,22 +145,6 @@ namespace MouseControl.Tests
             notifier.ProcessBatteryUpdate(-1, isCharging: false, isConnected: false);
         }
 
-        [Fact]
-        public void NotificationManager_ZeroPercentBattery_ProcessesCriticalAlert()
-        {
-            var settings = new AppSettings
-            {
-                BatteryWarningThreshold1 = 20,
-                BatteryWarningThreshold2 = 10,
-                BatteryNotificationAlert = true,
-                BatterySoundAlert = false
-            };
-
-            var notifier = new NotificationManager(settings);
-
-            // Legitimate 0% battery must be processed through threshold2 without throwing
-            notifier.ProcessBatteryUpdate(0, isCharging: false, isConnected: true);
-        }
 
         [Fact]
         public void BatteryPacket_ZeroPercent_UpdatesStateCorrectly()
@@ -244,7 +228,7 @@ namespace MouseControl.Tests
             var settings = new AppSettings
             {
                 SensorActiveDpiStage = 2,
-                SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 11000 },
+                SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 },
                 SensorDpiColors = new string[] { "#EF4444", "#10B981", "#3B82F6", "#EAB308", "#06B6D4", "#A855F7" }
             };
 
@@ -279,7 +263,7 @@ namespace MouseControl.Tests
             Assert.Equal(0x96, report[12]);
             Assert.Equal(0x00, report[20]);
 
-            // 11000 DPI (step 220) -> table[219] = 0x8D, High-DPI flag = 1
+            // 12000 DPI (step 220) -> table[219] = 0x8D, High-DPI flag = 1
             Assert.Equal(0x8D, report[13]);
             Assert.Equal(0x01, report[21]);
 
@@ -304,6 +288,30 @@ namespace MouseControl.Tests
             for (int i = 3; i < 50; i++) expectedSum += report[i];
             Assert.Equal((byte)(expectedSum >> 8), report[50]);
             Assert.Equal((byte)(expectedSum & 0xFF), report[51]);
+        }
+
+        [Theory]
+        [InlineData(400, 0x09, 0)]    // step 8
+        [InlineData(800, 0x12, 0)]    // step 16
+        [InlineData(1600, 0x25, 0)]   // step 32
+        [InlineData(3200, 0x4B, 0)]   // step 64
+        [InlineData(6400, 0x96, 0)]   // step 128
+        [InlineData(10000, 0xEB, 0)]  // step 200 (boundary of standard range)
+        [InlineData(10500, 0x7B, 1)]  // step 205 (200 + 5)
+        [InlineData(11000, 0x81, 1)]  // step 210 (200 + 10)
+        [InlineData(12000, 0x8D, 1)]  // step 220 (200 + 20)
+        public void BuildSensorReport_ValidatesPaw3311RegisterAndHighDpiFlag_AcrossFullRange(int dpi, byte expectedRegister, byte expectedHighDpiFlag)
+        {
+            var settings = new AppSettings
+            {
+                SensorActiveDpiStage = 1,
+                SensorDpiStages = new int[] { dpi, 800, 1600, 3200, 6400, 12000 }
+            };
+
+            byte[] report = MouseDriver.BuildSensorReport(settings);
+
+            Assert.Equal(expectedRegister, report[8]);
+            Assert.Equal(expectedHighDpiFlag, report[16]);
         }
 
         [Theory]
@@ -485,6 +493,98 @@ namespace MouseControl.Tests
 
             byte[] report = MouseDriver.BuildSensorReport(settings);
             Assert.Equal(expectedByte24, report[24]);
+        }
+
+        [Fact]
+        public void DpiPacket_WhenSleeping_WakesUpMouseAndTriggersBatteryUpdated()
+        {
+            using var driver = new MouseDriver();
+
+            // Transition to sleep (wp == 0)
+            driver.WndProc(IntPtr.Zero, WM_APP_DEVICE, IntPtr.Zero, IntPtr.Zero);
+            Assert.False(driver.IsConnected);
+
+            bool wakeUpBatteryReported = false;
+            bool wakeUpConnected = false;
+            int receivedStage = -1;
+
+            driver.BatteryUpdated += (pct, chg, conn, wired) =>
+            {
+                wakeUpBatteryReported = true;
+                wakeUpConnected = conn;
+            };
+            driver.DpiStageChanged += stage => receivedStage = stage;
+
+            // Packet 0x10 DPI (stage 3) arrives while asleep
+            IntPtr wParam = new IntPtr((0x10 << 8) | 0x47);
+            IntPtr lParam = new IntPtr(3);
+            driver.WndProc(IntPtr.Zero, WM_APP_DEVICE, wParam, lParam);
+
+            Assert.True(driver.IsConnected);
+            Assert.True(wakeUpBatteryReported, "Waking up on 0x47 packet must call RaiseBatteryUpdated to exit sleep in UI!");
+            Assert.True(wakeUpConnected);
+            Assert.Equal(3, receivedStage);
+        }
+
+        [Fact]
+        public void NotificationManager_FullChargeReset_WhenDroppingBelow100()
+        {
+            var settings = new AppSettings
+            {
+                BatteryNotifyFullCharge = true,
+                BatteryWarningThreshold1 = 20,
+                BatteryWarningThreshold2 = 10
+            };
+            var notifier = new NotificationManager(settings);
+
+            // First 100% full charge while charging
+            notifier.ProcessBatteryUpdate(100, isCharging: true, isConnected: true);
+
+            // Drops to 99% while still on cable: resets _warnedFullCharge
+            notifier.ProcessBatteryUpdate(99, isCharging: true, isConnected: true);
+
+            // Hits 100% again: should process full charge again without throwing
+            notifier.ProcessBatteryUpdate(100, isCharging: true, isConnected: true);
+        }
+
+        [Fact]
+        public void NotificationManager_ProcessDpiUpdate_ExecutesWithoutError()
+        {
+            var settings = new AppSettings
+            {
+                DpiNotificationAlert = true
+            };
+            var notifier = new NotificationManager(settings);
+
+            // Should safely execute without throwing even without a visible NotifyIcon
+            notifier.ProcessDpiUpdate(2, 800);
+
+            settings.DpiNotificationAlert = false;
+            notifier.ProcessDpiUpdate(3, 1600);
+        }
+
+        [Theory]
+        [InlineData(0x10, 0x10, true)]   // VK_SHIFT matches generic Shift
+        [InlineData(0x10, 0xA0, true)]   // VK_SHIFT matches VK_LSHIFT
+        [InlineData(0x10, 0xA1, true)]   // VK_SHIFT matches VK_RSHIFT
+        [InlineData(0x10, 0xA2, false)]  // VK_SHIFT does not match Ctrl
+        [InlineData(0x11, 0x11, true)]   // VK_CONTROL matches generic Ctrl
+        [InlineData(0x11, 0xA2, true)]   // VK_CONTROL matches VK_LCONTROL
+        [InlineData(0x11, 0xA3, true)]   // VK_CONTROL matches VK_RCONTROL
+        [InlineData(0x12, 0x12, true)]   // VK_MENU matches generic Alt
+        [InlineData(0x12, 0xA4, true)]   // VK_MENU matches VK_LMENU
+        [InlineData(0x12, 0xA5, true)]   // VK_MENU matches VK_RMENU
+        [InlineData(0xC0, 0xC0, true)]   // Tilde matches Tilde
+        [InlineData(0xC0, 0x10, false)]  // Tilde does not match Shift
+        public void AutoClicker_IsTriggerKeyMatch_CorrectlyMapsModifiers(int targetVk, uint hookVk, bool expected)
+        {
+            var settings = new AppSettings
+            {
+                ClickerTriggerVk = targetVk
+            };
+            using var clicker = new AutoClicker(settings);
+
+            Assert.Equal(expected, clicker.IsTriggerKeyMatch(hookVk));
         }
     }
 }

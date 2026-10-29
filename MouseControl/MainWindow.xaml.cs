@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using MouseControl.Models;
+using MouseControl.Native;
 using MouseControl.Services;
 
 namespace MouseControl
@@ -14,6 +16,7 @@ namespace MouseControl
     {
         private readonly AppSettings _settings;
         private bool _isCapturingKey = false;
+        private bool _isAdjustingThresh = false;
         private int _testClickCounter = 0;
         private Button _activeTabButton = null!;
         private int _selectedDpiStage = 2;
@@ -65,7 +68,8 @@ namespace MouseControl
             var clicker = ((App)Application.Current).AutoClicker;
             clicker.StateChanged += isClicking =>
             {
-                Dispatcher.Invoke(() =>
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                Dispatcher.BeginInvoke(() =>
                 {
                     if (isClicking)
                     {
@@ -77,15 +81,6 @@ namespace MouseControl
                         TxtClickerStatus.Text = _settings.ClickerEnabled ? "Готов к работе (активация клавишей)" : "Отключен";
                         TxtClickerStatus.Foreground = (Brush)FindResource("AccentColorBrush");
                     }
-                });
-            };
-
-            clicker.ClickPerformed += () =>
-            {
-                Dispatcher.Invoke(() =>
-                {
-                    _testClickCounter++;
-                    TxtTestClickCount.Text = _testClickCounter.ToString();
                 });
             };
 
@@ -104,12 +99,16 @@ namespace MouseControl
             }
 
             KeyDown += MainWindow_KeyDown;
-
-
+            PreviewMouseDown += MainWindow_PreviewMouseDown;
         }
 
         private void LoadSettingsIntoUi()
         {
+            if (_settings.BatteryWarningThreshold1 < _settings.BatteryWarningThreshold2 + 5)
+            {
+                _settings.BatteryWarningThreshold1 = Math.Clamp(_settings.BatteryWarningThreshold2 + 5, 10, 40);
+            }
+
             SliderThresh1.Value = _settings.BatteryWarningThreshold1;
             TxtThresh1Val.Text = $"{_settings.BatteryWarningThreshold1}%";
             SliderThresh2.Value = _settings.BatteryWarningThreshold2;
@@ -245,8 +244,39 @@ namespace MouseControl
                 return;
             }
 
+            if (percentage < 0)
+            {
+                TxtBatteryPercent.Text = "...%";
+                if (isWired || isCharging)
+                {
+                    TxtBatteryStatusSmall.Text = "ЗАРЯДКА ПО КАБЕЛЮ";
+                    var greenBrush = (Brush)FindResource("AccentColorBrush");
+                    TxtBatteryStatusSmall.Foreground = greenBrush;
+                    IconBadgeCharging.Visibility = Visibility.Visible;
+                    IconBadgeCharging.Fill = greenBrush;
+                    IconBadgeDot.Visibility = Visibility.Collapsed;
+
+                    TxtConnectionTitle.Text = "Мышь подключена (кабель USB)";
+                    TxtBatteryModeDesc.Text = "Режим: Проводной / Зарядка • Определение уровня...";
+                    SetBatteryFill(0, greenBrush);
+                }
+                else
+                {
+                    TxtConnectionTitle.Text = "Мышь подключена (2.4G Wireless)";
+                    TxtBatteryModeDesc.Text = "Определение уровня заряда...";
+                    IconBadgeCharging.Visibility = Visibility.Collapsed;
+                    IconBadgeDot.Visibility = Visibility.Visible;
+                    var greenBrush = (Brush)FindResource("AccentColorBrush");
+                    TxtBatteryStatusSmall.Text = "РАБОТАЕТ (2.4G)";
+                    TxtBatteryStatusSmall.Foreground = greenBrush;
+                    IconBadgeDot.Fill = greenBrush;
+                    SetBatteryFill(0, greenBrush);
+                }
+                return;
+            }
+
             // Glitch debounce: if battery abruptly drops from high (>30%) to <= 10%, suppress single-packet anomaly
-            if (!isWired && !isCharging && _lastUiBatteryPercent > 30 && percentage <= 10 && percentage > 0)
+            if (!isWired && !isCharging && _lastUiBatteryPercent > 30 && percentage <= 10 && percentage >= 0)
             {
                 _uiGlitchConfirmCount++;
                 if (_uiGlitchConfirmCount < 2)
@@ -346,6 +376,12 @@ namespace MouseControl
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            if (((App)Application.Current).IsExiting)
+            {
+                base.OnClosing(e);
+                return;
+            }
+
             if (_settings.MinimizeToTrayOnClose)
             {
                 e.Cancel = true;
@@ -430,19 +466,53 @@ namespace MouseControl
         // Settings change handlers
         private void SliderThresh1_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _isAdjustingThresh) return;
             int val = (int)SliderThresh1.Value;
             TxtThresh1Val.Text = $"{val}%";
             _settings.BatteryWarningThreshold1 = val;
+
+            if (val <= SliderThresh2.Value + 5)
+            {
+                _isAdjustingThresh = true;
+                try
+                {
+                    int newVal2 = Math.Max((int)SliderThresh2.Minimum, val - 5);
+                    SliderThresh2.Value = newVal2;
+                    TxtThresh2Val.Text = $"{newVal2}%";
+                    _settings.BatteryWarningThreshold2 = newVal2;
+                }
+                finally
+                {
+                    _isAdjustingThresh = false;
+                }
+            }
+
             _settings.Save();
         }
 
         private void SliderThresh2_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _isAdjustingThresh) return;
             int val = (int)SliderThresh2.Value;
             TxtThresh2Val.Text = $"{val}%";
             _settings.BatteryWarningThreshold2 = val;
+
+            if (val >= SliderThresh1.Value - 5)
+            {
+                _isAdjustingThresh = true;
+                try
+                {
+                    int newVal1 = Math.Min((int)SliderThresh1.Maximum, val + 5);
+                    SliderThresh1.Value = newVal1;
+                    TxtThresh1Val.Text = $"{newVal1}%";
+                    _settings.BatteryWarningThreshold1 = newVal1;
+                }
+                finally
+                {
+                    _isAdjustingThresh = false;
+                }
+            }
+
             _settings.Save();
         }
 
@@ -529,9 +599,10 @@ namespace MouseControl
 
             UpdateTabButtonsVisual();
             UpdateDpiStagesDisplay();
-            if (_currentBatteryBrush != null)
+            var d = ((App)Application.Current).MouseDriver;
+            if (d != null)
             {
-                _currentBatteryBrush = (Brush)FindResource("AccentColorBrush");
+                UpdateBatteryDisplay(d.CurrentBattery, d.IsCharging, d.IsConnected, d.IsWired);
             }
             UpdateBatteryBarVisual();
             UpdateLifespanBarVisual();
@@ -568,11 +639,23 @@ namespace MouseControl
                 int vk = KeyInterop.VirtualKeyFromKey(key);
                 string keyText = key.ToString();
 
-                if (vk == 0xC0) keyText = "Ё ( ~ )";
+                if (vk == 0xA0 || vk == 0xA1 || vk == 0x10)
+                {
+                    vk = 0x10;
+                    keyText = "Shift";
+                }
+                else if (vk == 0xA2 || vk == 0xA3 || vk == 0x11)
+                {
+                    vk = 0x11;
+                    keyText = "Ctrl";
+                }
+                else if (vk == 0xA4 || vk == 0xA5 || vk == 0x12)
+                {
+                    vk = 0x12;
+                    keyText = "Alt";
+                }
+                else if (vk == 0xC0) keyText = "Ё ( ~ )";
                 else if (vk == 0x14) keyText = "Caps Lock";
-                else if (vk == 0x12) keyText = "Alt";
-                else if (vk == 0x11) keyText = "Ctrl";
-                else if (vk == 0x10) keyText = "Shift";
 
                 _settings.ClickerTriggerVk = vk;
                 _settings.ClickerTriggerKeyName = keyText;
@@ -580,6 +663,31 @@ namespace MouseControl
 
                 TxtKeyName.Text = keyText;
                 e.Handled = true;
+            }
+        }
+
+        private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (_isCapturingKey)
+            {
+                if (e.ChangedButton == MouseButton.XButton1)
+                {
+                    _isCapturingKey = false;
+                    _settings.ClickerTriggerVk = WinApi.VK_XBUTTON1;
+                    _settings.ClickerTriggerKeyName = "Mouse 4 (Боковая 1)";
+                    _settings.Save();
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    e.Handled = true;
+                }
+                else if (e.ChangedButton == MouseButton.XButton2)
+                {
+                    _isCapturingKey = false;
+                    _settings.ClickerTriggerVk = WinApi.VK_XBUTTON2;
+                    _settings.ClickerTriggerKeyName = "Mouse 5 (Боковая 2)";
+                    _settings.Save();
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    e.Handled = true;
+                }
             }
         }
 
@@ -692,6 +800,8 @@ namespace MouseControl
                 _selectedDpiStage = stage;
                 _settings.SensorActiveDpiStage = stage;
                 UpdateDpiStagesDisplay();
+                TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
+                TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             }
         }
 
@@ -717,6 +827,8 @@ namespace MouseControl
             }
 
             TxtActiveDpiSummary.Text = $"Ступень {_selectedDpiStage}: {dpi} DPI";
+            TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
+            TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         }
 
         private void BtnDpiPreset_Click(object sender, RoutedEventArgs e)
@@ -727,21 +839,18 @@ namespace MouseControl
             }
         }
 
-        private void BtnApplySensor_Click(object sender, RoutedEventArgs e)
+        private async void BtnApplySensor_Click(object sender, RoutedEventArgs e)
         {
-            ApplySensorSettingsHardware();
-        }
-
-        private void ApplySensorSettingsHardware()
-        {
-            _settings.SensorActiveDpiStage = Math.Clamp(_selectedDpiStage, 1, 6);
-            _settings.Save();
-            var driver = ((App)Application.Current).MouseDriver;
-            if (driver != null)
+            BtnApplySensor.IsEnabled = false;
+            BtnResetSensorDefaults.IsEnabled = false;
+            try
             {
-                bool hwSent = driver.SendSensorConfiguration(_settings);
-                Dispatcher.Invoke(() =>
+                _settings.SensorActiveDpiStage = Math.Clamp(_selectedDpiStage, 1, 6);
+                _settings.Save();
+                var driver = ((App)Application.Current).MouseDriver;
+                if (driver != null)
                 {
+                    bool hwSent = await Task.Run(() => driver.SendSensorConfiguration(_settings));
                     int activeDpi = (_settings.SensorDpiStages != null && _settings.SensorActiveDpiStage <= _settings.SensorDpiStages.Length)
                         ? _settings.SensorDpiStages[_settings.SensorActiveDpiStage - 1]
                         : 800;
@@ -749,11 +858,16 @@ namespace MouseControl
                         ? $"✓ Ступень {_settings.SensorActiveDpiStage} ({activeDpi} DPI) и профили успешно применены!"
                         : "✓ Настройки сохранены локально";
                     TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
-                });
+                }
+            }
+            finally
+            {
+                BtnApplySensor.IsEnabled = true;
+                BtnResetSensorDefaults.IsEnabled = true;
             }
         }
 
-        private void BtnResetSensorDefaults_Click(object sender, RoutedEventArgs e)
+        private async void BtnResetSensorDefaults_Click(object sender, RoutedEventArgs e)
         {
             var res = MessageBox.Show(
                 @"Выполнить полный заводской сброс мыши IO Nova SE?
@@ -765,22 +879,36 @@ namespace MouseControl
 
             if (res == MessageBoxResult.Yes)
             {
-                _settings.SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 };
-                _settings.SensorDpiColors = new string[] { "#FFFF00", "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF" };
-                _settings.SensorActiveDpiStage = 1;
-                _selectedDpiStage = 1;
-                _settings.Save();
+                BtnApplySensor.IsEnabled = false;
+                BtnResetSensorDefaults.IsEnabled = false;
+                try
+                {
+                    _settings.SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 };
+                    _settings.SensorDpiColors = new string[] { "#FFFF00", "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF" };
+                    _settings.SensorActiveDpiStage = 1;
+                    _selectedDpiStage = 1;
+                    _settings.Save();
 
-                var driver = ((App)Application.Current).MouseDriver;
-                bool ok = driver?.SendFactoryReset(_settings) == true;
+                    var driver = ((App)Application.Current).MouseDriver;
+                    bool ok = false;
+                    if (driver != null)
+                    {
+                        ok = await Task.Run(() => driver.SendFactoryReset(_settings));
+                    }
 
-                LoadSettingsIntoUi();
-                UpdateDpiStagesDisplay();
+                    LoadSettingsIntoUi();
+                    UpdateDpiStagesDisplay();
 
-                TxtSensorApplyStatus.Text = ok
-                    ? "✓ Заводские настройки мыши (400–12000 DPI) успешно восстановлены!"
-                    : "✓ Заводские настройки применены локально";
-                TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
+                    TxtSensorApplyStatus.Text = ok
+                        ? "✓ Заводские настройки мыши (400–12000 DPI) успешно восстановлены!"
+                        : "✓ Заводские настройки применены локально";
+                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
+                }
+                finally
+                {
+                    BtnApplySensor.IsEnabled = true;
+                    BtnResetSensorDefaults.IsEnabled = true;
+                }
             }
         }
 

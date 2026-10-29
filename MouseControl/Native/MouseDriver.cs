@@ -33,6 +33,7 @@ namespace MouseControl.Native
 
         private const uint WM_APP_DEVICE = 0x4000;
         private const uint WM_APP_BUTTON = 0x4001;
+        private const uint WM_APP_REOPEN_MONITOR = 0x4002;
         private const uint WM_DEVICECHANGE = 0x0219;
 
         private readonly object _stateLock = new();
@@ -59,7 +60,7 @@ namespace MouseControl.Native
         private int _lastWiredState = -1;
         private int _lastReportedBattery = -999;
         private bool _lastReportedCharging = false;
-        private bool _lastReportedConnected = false;
+        private bool _lastReportedConnected = true;
         private bool _lastReportedWired = false;
 
         public event Action<int, bool, bool, bool>? BatteryUpdated; // percentage, isCharging, isConnected, isWired
@@ -199,10 +200,6 @@ namespace MouseControl.Native
                     connected = true;
                     _lastOnlineTick = Environment.TickCount64;
 
-                    // If on wire and no battery reported yet, default to 100
-                    if (_currentBattery < 0)
-                        _currentBattery = 100;
-
                     battery = _currentBattery;
                     charging = _isCharging;
                 }
@@ -211,9 +208,9 @@ namespace MouseControl.Native
                     _isWired = false;
                     _isCharging = false;
 
-                    // USB Dongle is present. Check if mouse has communicated recently (within 7.5 seconds).
-                    // If the mouse was switched OFF or went to sleep, no reports arrive.
-                    bool isRecent = (Environment.TickCount64 - _lastOnlineTick) < 7500;
+                    // USB Dongle is present. Check if mouse has communicated recently (within 60 seconds).
+                    // If the mouse was switched OFF or went to sleep, it explicitly reports wp == 0 in WndProc.
+                    bool isRecent = (Environment.TickCount64 - _lastOnlineTick) < 60_000;
                     connected = _isConnected && isRecent;
 
                     battery = connected ? _currentBattery : -1;
@@ -236,18 +233,24 @@ namespace MouseControl.Native
             if (currentWireState != _lastWiredState)
             {
                 _lastWiredState = currentWireState;
-                try
+                if (hasWired || hasWireless)
                 {
-                    if (hasWired)
+                    int vid = 0x1D57;
+                    int pid = hasWired ? 0x2015 : 0xFA60;
+                    lock (_featureLock)
                     {
-                        _setVidPid?.Invoke(0x1D57, 0x2015);
+                        try
+                        {
+                            _setVidPid?.Invoke(vid, pid);
+                        }
+                        catch { }
                     }
-                    else if (hasWireless)
+
+                    if (_hWnd != IntPtr.Zero)
                     {
-                        _setVidPid?.Invoke(0x1D57, 0xFA60);
+                        WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)vid, (IntPtr)pid);
                     }
                 }
-                catch { }
             }
 
             bool changed;
@@ -368,6 +371,29 @@ namespace MouseControl.Native
 
         internal IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
         {
+            if (msg == WM_APP_REOPEN_MONITOR)
+            {
+                lock (_featureLock)
+                {
+                    try
+                    {
+                        _closeMonitor?.Invoke();
+                        int vid = wParam.ToInt32();
+                        int pid = lParam.ToInt32();
+                        if (vid != 0 && pid != 0)
+                        {
+                            _setVidPid?.Invoke(vid, pid);
+                        }
+                        if (_hWnd != IntPtr.Zero)
+                        {
+                            _openMonitor?.Invoke(_hWnd, WM_APP_DEVICE, 0);
+                        }
+                    }
+                    catch { }
+                }
+                return IntPtr.Zero;
+            }
+
             if (msg == WM_APP_DEVICE)
             {
                 long wp = wParam.ToInt64();
@@ -420,9 +446,30 @@ namespace MouseControl.Native
                 if (header == 0x47)
                 {
                     _lastOnlineTick = Environment.TickCount64;
+                    bool wakeUp = false;
+                    int wakeBattery = -1;
+                    bool wakeCharging = false;
+                    bool wakeWired = false;
+
                     lock (_stateLock)
                     {
                         _isConnected = true;
+                        if (!_lastReportedConnected && packetType != 0x40)
+                        {
+                            _lastReportedConnected = true;
+                            _lastReportedBattery = _currentBattery;
+                            _lastReportedCharging = _isCharging;
+                            _lastReportedWired = _isWired;
+                            wakeUp = true;
+                            wakeBattery = _currentBattery;
+                            wakeCharging = _isCharging;
+                            wakeWired = _isWired;
+                        }
+                    }
+
+                    if (wakeUp)
+                    {
+                        RaiseBatteryUpdated(wakeBattery, wakeCharging, true, wakeWired);
                     }
 
                     // Report ID 3 protocol (header 0x47 'G'):
@@ -687,11 +734,13 @@ namespace MouseControl.Native
             {
                 if (i < 6 && i < dpiStages.Length)
                 {
-                    int dpi = dpiStages[i];
-                    int step = Math.Clamp(dpi / 50, 1, 220); // 50 to 11000 DPI
+                    int dpi = Math.Clamp(dpiStages[i], 50, 12000);
+                    int step = dpi <= 10000
+                        ? Math.Clamp(dpi / 50, 1, 200)
+                        : 200 + Math.Clamp((dpi - 10000 + 50) / 100, 1, 20);
                     byte regVal = DpiRegisterTable[step - 1];
                     report[8 + i] = regVal;
-                    report[16 + i] = (byte)(step > 200 ? 1 : 0); // High-DPI flag (>10 000 DPI)
+                    report[16 + i] = (byte)(step > 200 ? 1 : 0);
                 }
                 else
                 {

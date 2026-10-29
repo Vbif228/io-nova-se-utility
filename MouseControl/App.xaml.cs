@@ -17,8 +17,12 @@ namespace MouseControl
     public partial class App : Application
     {
         private static Mutex? _mutex;
+        private static EventWaitHandle? _activateEvent;
+        private Thread? _activateListenerThread;
         private readonly object _exitLock = new();
         private bool _isExiting = false;
+
+        public bool IsExiting => _isExiting;
 
         public AppSettings Settings { get; private set; } = null!;
         public MouseDriver MouseDriver { get; private set; } = null!;
@@ -44,6 +48,8 @@ namespace MouseControl
             }
 
             Log("Application_Startup started");
+            SessionEnding += (s, ev) => ExitApplication();
+
             DispatcherUnhandledException += (s, ev) =>
             {
                 Log($"Dispatcher unhandled: {ev.Exception}");
@@ -59,7 +65,9 @@ namespace MouseControl
                 ev.SetObserved();
             };
 
-            const string appGuid = "Global\\MouseControl_Unique_SingleInstance_Guid_2026";
+            const string appGuid = @"Local\MouseControl_Unique_SingleInstance_Guid_2026";
+            const string activateEventName = @"Local\MouseControl_ActivateWindow_Event_2026";
+
             _mutex = new Mutex(false, appGuid);
             bool hasHandle = false;
             try
@@ -74,9 +82,67 @@ namespace MouseControl
 
             if (!hasHandle)
             {
-                Log("Another instance already running. Exiting.");
+                Log("Another instance already running. Signaling activation event and exiting.");
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(activateEventName, out var handle))
+                    {
+                        handle.Set();
+                        handle.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log($"Failed to signal activation event: {ex}");
+                }
                 Shutdown();
                 return;
+            }
+
+            try
+            {
+                _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, activateEventName);
+                _activateListenerThread = new Thread(() =>
+                {
+                    while (!_isExiting)
+                    {
+                        try
+                        {
+                            if (_activateEvent == null) break;
+                            if (_activateEvent.WaitOne(1000))
+                            {
+                                if (_isExiting) break;
+                                Dispatcher.BeginInvoke(() =>
+                                {
+                                    if (MainWindowInstance == null)
+                                    {
+                                        MainWindowInstance = new MainWindow();
+                                    }
+                                    MainWindowInstance.Show();
+                                    if (MainWindowInstance.WindowState == WindowState.Minimized)
+                                    {
+                                        MainWindowInstance.WindowState = WindowState.Normal;
+                                    }
+                                    MainWindowInstance.Activate();
+                                    MainWindowInstance.Topmost = true;
+                                    MainWindowInstance.Topmost = false;
+                                    MainWindowInstance.Focus();
+                                });
+                            }
+                        }
+                        catch (ObjectDisposedException) { break; }
+                        catch { }
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "ActivateListenerThread"
+                };
+                _activateListenerThread.Start();
+            }
+            catch (Exception ex)
+            {
+                Log($"Failed to initialize activation listener: {ex}");
             }
 
             Log("Mutex acquired. Initializing components...");
@@ -163,6 +229,7 @@ namespace MouseControl
 
                         MainWindowInstance?.UpdateActiveDpiStage(stage);
                         TrayManager?.UpdateDpiDisplay(stage, currentDpi);
+                        NotificationManager?.ProcessDpiUpdate(stage, currentDpi);
                     });
                 }
                 catch { }
@@ -201,6 +268,11 @@ namespace MouseControl
                 _isExiting = true;
             }
 
+            try { _activateEvent?.Set(); } catch { }
+            try { _activateEvent?.Dispose(); } catch { }
+            _activateEvent = null;
+
+            try { AutoClicker?.FlushClicksToSettings(); } catch { }
             try { Settings?.Save(); } catch { }
             try { AutoClicker?.Dispose(); } catch { }
             try { MouseDriver?.Dispose(); } catch { }
@@ -222,7 +294,8 @@ namespace MouseControl
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "MouseControl", "app.log");
             try { File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss.fff}] Application_Exit called with code: {e.ApplicationExitCode}\n"); } catch { }
-            Settings?.Save();
+            try { AutoClicker?.FlushClicksToSettings(); } catch { }
+            try { Settings?.Save(); } catch { }
         }
     }
 }
