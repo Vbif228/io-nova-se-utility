@@ -78,8 +78,7 @@ namespace MouseControl
                     }
                     else
                     {
-                        TxtClickerStatus.Text = _settings.ClickerEnabled ? "Готов к работе (зажмите клавишу + ЛКМ)" : "Отключен";
-                        TxtClickerStatus.Foreground = (Brush)FindResource("AccentColorBrush");
+                        SyncClickerState();
                     }
                 });
             };
@@ -153,6 +152,8 @@ namespace MouseControl
                 RadioThemeDark.IsChecked = true;
                 TxtThemeIcon.Text = "🌙";
             }
+
+            SyncClickerState();
         }
 
         private int _currentDisplayPercent = 0;
@@ -360,6 +361,7 @@ namespace MouseControl
         {
             ChkClickerMaster.IsChecked = _settings.ClickerEnabled;
             TxtClickerStatus.Text = _settings.ClickerEnabled ? "Готов к работе (зажмите клавишу + ЛКМ)" : "Отключен";
+            TxtClickerStatus.Foreground = (Brush)FindResource(_settings.ClickerEnabled ? "AccentColorBrush" : "TextMutedBrush");
         }
 
         // Title Bar Dragging & Window Controls
@@ -545,7 +547,7 @@ namespace MouseControl
             _settings.Save();
             ((App)Application.Current).AutoClicker?.UpdateHookState();
             ((App)Application.Current).TrayManager?.UpdateClickerMenuState(_settings.ClickerEnabled);
-            TxtClickerStatus.Text = _settings.ClickerEnabled ? "Готов к работе (зажмите клавишу + ЛКМ)" : "Отключен";
+            SyncClickerState();
         }
 
         private void RadioMode_Checked(object sender, RoutedEventArgs e)

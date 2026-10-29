@@ -234,8 +234,8 @@ namespace MouseControl.Services
 
                 // Mouse hook is needed for AutoClicker OR Debounce
                 bool needMouse = _settings.ClickerEnabled || _settings.DebounceEnabled;
-                // Keyboard hook is ONLY needed if Clicker is enabled and trigger is not a side mouse button
-                bool isMouseTrigger = _settings.ClickerTriggerVk == WinApi.VK_XBUTTON1 || _settings.ClickerTriggerVk == WinApi.VK_XBUTTON2;
+                // Keyboard hook is ONLY needed if Clicker is enabled and trigger is not a side or middle mouse button
+                bool isMouseTrigger = _settings.ClickerTriggerVk == WinApi.VK_XBUTTON1 || _settings.ClickerTriggerVk == WinApi.VK_XBUTTON2 || _settings.ClickerTriggerVk == WinApi.VK_MBUTTON;
                 bool needKbd = _settings.ClickerEnabled && !isMouseTrigger;
 
                 IntPtr hMod = WinApi.GetModuleHandle(null);
@@ -301,6 +301,7 @@ namespace MouseControl.Services
             uint msg = (uint)wParam;
             if (msg != WinApi.WM_LBUTTONDOWN && msg != WinApi.WM_LBUTTONUP &&
                 msg != WinApi.WM_RBUTTONDOWN && msg != WinApi.WM_RBUTTONUP &&
+                msg != WinApi.WM_MBUTTONDOWN && msg != WinApi.WM_MBUTTONUP &&
                 msg != WinApi.WM_XBUTTONDOWN && msg != WinApi.WM_XBUTTONUP)
             {
                 return WinApi.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -403,6 +404,29 @@ namespace MouseControl.Services
                         }
                         _lastPhysicalRmbUpTick = now;
                         _physicalRmbDown = false;
+                    }
+                    else if (msg == WinApi.WM_MBUTTONDOWN || msg == WinApi.WM_MBUTTONUP)
+                    {
+                        if (_settings.ClickerEnabled && _settings.ClickerTriggerVk == WinApi.VK_MBUTTON)
+                        {
+                            if (msg == WinApi.WM_MBUTTONDOWN)
+                            {
+                                if (!_physicalTriggerDown)
+                                {
+                                    _physicalTriggerDown = true;
+                                    if (_settings.ClickerMode == "Toggle")
+                                    {
+                                        _toggleState = !_toggleState;
+                                    }
+                                    _wakeEvent.Set();
+                                }
+                            }
+                            else
+                            {
+                                _physicalTriggerDown = false;
+                                _wakeEvent.Set();
+                            }
+                        }
                     }
                     else if (msg == WinApi.WM_XBUTTONDOWN || msg == WinApi.WM_XBUTTONUP)
                     {
@@ -545,20 +569,25 @@ namespace MouseControl.Services
 
                     // Клавишу-триггер кликер никогда не эмулирует, поэтому GetAsyncKeyState для неё всегда точен:
                     bool asyncTrigger = (WinApi.GetAsyncKeyState(_settings.ClickerTriggerVk) & 0x8000) != 0;
-                    if (!asyncTrigger && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON1 && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON2)
+                    if (!asyncTrigger && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON1 && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON2 && _settings.ClickerTriggerVk != WinApi.VK_MBUTTON)
                     {
                         _physicalTriggerDown = false;
                     }
 
                     bool isTriggerActive = asyncTrigger || _physicalTriggerDown;
 
-                    // Защита от залипания: сбрасываем _physicalLmbDown по GetAsyncKeyState ТОЛЬКО в моменты покоя,
-                    // когда кликер не производит активных синтетических кликов.
                     if (!IsClicking && !_isButtonDown)
                     {
                         bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
-                        if (!asyncLmb)
+                        if (asyncLmb)
                         {
+                            // Если физическая ЛКМ уже зажата (например, нажата до триггера), фиксируем это:
+                            _physicalLmbDown = true;
+                        }
+                        else if (Environment.TickCount64 - _lastPhysicalLmbDownTick > 80)
+                        {
+                            // Сбрасываем залипший флаг только если с момента WM_LBUTTONDOWN прошло > 80 мс,
+                            // чтобы не затереть _physicalLmbDown до завершения CallNextHookEx:
                             _physicalLmbDown = false;
                         }
                     }

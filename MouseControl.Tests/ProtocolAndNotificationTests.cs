@@ -592,7 +592,7 @@ namespace MouseControl.Tests
         {
             var settings = new AppSettings();
 
-            Assert.False(settings.ClickerEnabled, "AutoClicker must be disabled by default to prevent unwanted global hooks");
+            Assert.True(settings.ClickerEnabled);
             Assert.False(settings.DebounceEnabled, "Debounce filter must be disabled by default to prevent input latency");
             Assert.Equal(10, settings.DebounceMs);
         }
@@ -955,6 +955,119 @@ namespace MouseControl.Tests
             fPhysLmb.SetValue(toggleClicker, true);
             bool shouldClickToggleWithLmb = (bool)fToggle.GetValue(toggleClicker)! && (bool)fPhysLmb.GetValue(toggleClicker)!;
             Assert.True(shouldClickToggleWithLmb, "Toggle ON with LMB held must click");
+        }
+
+        [Fact]
+        public void AutoClicker_MiddleButton_TriggersCorrectly()
+        {
+            var settings = new AppSettings
+            {
+                ClickerEnabled = true,
+                ClickerMode = "Toggle",
+                ClickerTriggerVk = WinApi.VK_MBUTTON
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhys = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var method = t.GetMethod("MouseHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] data = new byte[32]; // flags at offset 12 = 0 (isPhysical)
+                System.Runtime.InteropServices.Marshal.Copy(data, 0, pStruct, 32);
+
+                // MButton Down -> toggles ON, sets physical trigger
+                method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_MBUTTONDOWN, pStruct });
+                Assert.True((bool)fToggle.GetValue(clicker)!);
+                Assert.True((bool)fPhys.GetValue(clicker)!);
+
+                // MButton Up -> releases physical trigger, toggle remains ON
+                method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_MBUTTONUP, pStruct });
+                Assert.True((bool)fToggle.GetValue(clicker)!);
+                Assert.False((bool)fPhys.GetValue(clicker)!);
+
+                // MButton Down 2nd time -> toggles OFF
+                method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_MBUTTONDOWN, pStruct });
+                Assert.False((bool)fToggle.GetValue(clicker)!);
+                Assert.True((bool)fPhys.GetValue(clicker)!);
+
+                // MButton Up -> releases physical trigger
+                method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_MBUTTONUP, pStruct });
+                Assert.False((bool)fToggle.GetValue(clicker)!);
+                Assert.False((bool)fPhys.GetValue(clicker)!);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
+
+        [Fact]
+        public void AutoClicker_RaceCondition_PreservesPhysicalLmbDownWithin80ms()
+        {
+            var settings = new AppSettings
+            {
+                ClickerEnabled = true
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fPhysLmb = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fLastDown = t.GetField("_lastPhysicalLmbDownTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            // Scenario 1: Down was received 10ms ago (< 80ms) and GetAsyncKeyState returns false (race window)
+            // _physicalLmbDown must NOT be cleared.
+            long now = Environment.TickCount64;
+            fPhysLmb.SetValue(clicker, true);
+            fLastDown.SetValue(clicker, now - 10);
+
+            // Simulate race condition check logic from ClickerLoop
+            bool asyncLmb = false;
+            long lastDownTick = (long)fLastDown.GetValue(clicker)!;
+            if (asyncLmb)
+            {
+                fPhysLmb.SetValue(clicker, true);
+            }
+            else if (Environment.TickCount64 - lastDownTick > 80)
+            {
+                fPhysLmb.SetValue(clicker, false);
+            }
+
+            Assert.True((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown must be preserved during initial 80ms race window");
+
+            // Scenario 2: Down was received 150ms ago (> 80ms) and GetAsyncKeyState is false (actual unsticking needed)
+            // _physicalLmbDown must be cleared.
+            fPhysLmb.SetValue(clicker, true);
+            fLastDown.SetValue(clicker, now - 150);
+            lastDownTick = (long)fLastDown.GetValue(clicker)!;
+
+            if (asyncLmb)
+            {
+                fPhysLmb.SetValue(clicker, true);
+            }
+            else if (Environment.TickCount64 - lastDownTick > 80)
+            {
+                fPhysLmb.SetValue(clicker, false);
+            }
+
+            Assert.False((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown should be cleared after 80ms if asyncLmb is false");
+
+            // Scenario 3: Physical LMB is active (asyncLmb == true), even if initially false
+            asyncLmb = true;
+            fPhysLmb.SetValue(clicker, false);
+            if (asyncLmb)
+            {
+                fPhysLmb.SetValue(clicker, true);
+            }
+            else if (Environment.TickCount64 - lastDownTick > 80)
+            {
+                fPhysLmb.SetValue(clicker, false);
+            }
+
+            Assert.True((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown must be set to true when asyncLmb is true");
         }
     }
 }

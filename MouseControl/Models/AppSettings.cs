@@ -15,7 +15,7 @@ namespace MouseControl.Models
         public bool MinimizeToTrayOnClose { get; set; } = true;
 
         // Auto Clicker
-        public bool ClickerEnabled { get; set; } = false;
+        public bool ClickerEnabled { get; set; } = true;
         public int ClickerCps { get; set; } = 25;
         public bool ClickerHumanizer { get; set; } = true;
         public string ClickerMode { get; set; } = "Hold"; // "Hold" or "Toggle"
