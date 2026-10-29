@@ -503,27 +503,32 @@ namespace MouseControl.Services
                         continue;
                     }
 
-                    // Re-check GetAsyncKeyState: if physical trigger/button was released, force reset flags
+                    // Клавишу-триггер кликер никогда не эмулирует, поэтому GetAsyncKeyState для неё всегда точен:
                     bool asyncTrigger = (WinApi.GetAsyncKeyState(_settings.ClickerTriggerVk) & 0x8000) != 0;
                     if (!asyncTrigger)
                     {
                         _physicalTriggerDown = false;
                     }
 
-                    bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
-                    if (!asyncLmb && !_isButtonDown)
+                    // Сбрасываем _physicalLmbDown по GetAsyncKeyState ТОЛЬКО когда кликер НЕ находится в режиме активной стрельбы,
+                    // так как во время стрельбы синтетический MOUSEEVENTF_LEFTUP сам сбрасывает GetAsyncKeyState(VK_LBUTTON).
+                    if (!IsClicking && !_isButtonDown)
                     {
-                        _physicalLmbDown = false;
+                        bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
+                        if (!asyncLmb)
+                        {
+                            _physicalLmbDown = false;
+                        }
                     }
 
                     bool shouldClick;
                     if (_settings.ClickerMode == "Toggle")
                     {
-                        shouldClick = _toggleState && asyncLmb;
+                        shouldClick = _toggleState && _physicalLmbDown;
                     }
                     else // Hold mode
                     {
-                        shouldClick = asyncTrigger && asyncLmb;
+                        shouldClick = asyncTrigger && _physicalLmbDown;
                     }
 
                     if (shouldClick)

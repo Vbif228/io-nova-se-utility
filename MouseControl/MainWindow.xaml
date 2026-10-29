@@ -808,6 +808,7 @@
                                     <Button x:Name="BtnChangeKey" Grid.Column="1"
                                             Style="{StaticResource ModernButtonStyle}"
                                             Padding="16,8"
+                                            ToolTip="Нажмите ЛКМ для назначения клавиши. ПКМ, Delete или Backspace — сброс к Ё ( ~ ). Esc — отмена"
                                             Click="BtnChangeKey_Click">
                                         <TextBlock x:Name="TxtKeyName" Text="Ё ( ~ )" FontWeight="Bold" />
                                     </Button>

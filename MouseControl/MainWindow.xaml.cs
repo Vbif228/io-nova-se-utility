@@ -619,8 +619,16 @@ namespace MouseControl
 
         private void BtnChangeKey_Click(object sender, RoutedEventArgs e)
         {
-            _isCapturingKey = true;
-            TxtKeyName.Text = "Нажмите клавишу...";
+            if (_isCapturingKey)
+            {
+                _isCapturingKey = false;
+                TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+            }
+            else
+            {
+                _isCapturingKey = true;
+                TxtKeyName.Text = "Нажмите клавишу...";
+            }
         }
 
         private void MainWindow_KeyDown(object sender, KeyEventArgs e)
@@ -633,6 +641,17 @@ namespace MouseControl
                 if (key == Key.Escape)
                 {
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    return;
+                }
+
+                if (key == Key.Delete || key == Key.Back)
+                {
+                    // Сброс триггера к заводской клавише по умолчанию
+                    _settings.ClickerTriggerVk = 0xC0;
+                    _settings.ClickerTriggerKeyName = "Ё ( ~ )";
+                    _settings.Save();
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    e.Handled = true;
                     return;
                 }
 
@@ -687,6 +706,31 @@ namespace MouseControl
                     _settings.Save();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
+                }
+                else if (e.ChangedButton == MouseButton.Middle)
+                {
+                    _isCapturingKey = false;
+                    _settings.ClickerTriggerVk = WinApi.VK_MBUTTON;
+                    _settings.ClickerTriggerKeyName = "Mouse 3 (Колёсико)";
+                    _settings.Save();
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    e.Handled = true;
+                }
+                else if (e.ChangedButton == MouseButton.Right)
+                {
+                    // Правый клик при захвате — сброс клавиши к дефолту
+                    _isCapturingKey = false;
+                    _settings.ClickerTriggerVk = 0xC0;
+                    _settings.ClickerTriggerKeyName = "Ё ( ~ )";
+                    _settings.Save();
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    e.Handled = true;
+                }
+                else
+                {
+                    // Любой другой клик (ЛКМ) отменяет захват и восстанавливает текущую клавишу
+                    _isCapturingKey = false;
+                    TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                 }
             }
         }
