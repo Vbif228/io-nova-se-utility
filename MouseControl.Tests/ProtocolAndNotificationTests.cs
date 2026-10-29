@@ -799,5 +799,105 @@ namespace MouseControl.Tests
             Assert.True(tick > 0, "_lastOnlineTick must be updated on sleep/off packet");
             Assert.False((bool)fConnected.GetValue(driver)!, "Mouse must be marked disconnected");
         }
+
+        [Fact]
+        public void Hook_SetWindowsHookEx_Check()
+        {
+            WinApi.LowLevelProc proc = (code, wp, lp) => WinApi.CallNextHookEx(IntPtr.Zero, code, wp, lp);
+            IntPtr hMod = WinApi.GetModuleHandle(null);
+            IntPtr hook = WinApi.SetWindowsHookEx(WinApi.WH_MOUSE_LL, proc, hMod, 0);
+            int err = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            if (hook != IntPtr.Zero) WinApi.UnhookWindowsHookEx(hook);
+            Assert.True(hook != IntPtr.Zero, $"SetWindowsHookEx failed: error {err}, hMod was {hMod}");
+        }
+
+        [Fact]
+        public void AutoClicker_EscapeKey_CancelsToggleState()
+        {
+            var settings = new AppSettings
+            {
+                ClickerEnabled = true,
+                ClickerMode = "Toggle",
+                ClickerTriggerVk = 0xC0 // ~ / Ё
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhys = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var methodKbd = t.GetMethod("KeyboardHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            // Turn on toggle
+            fToggle.SetValue(clicker, true);
+            fPhys.SetValue(clicker, true);
+            Assert.True((bool)fToggle.GetValue(clicker)!);
+
+            // Send Escape key press (VK_ESCAPE = 0x1B)
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] kbdData = new byte[32];
+                kbdData[0] = (byte)WinApi.VK_ESCAPE; // vkCode
+                System.Runtime.InteropServices.Marshal.Copy(kbdData, 0, pStruct, 32);
+
+                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYDOWN, pStruct });
+
+                Assert.False((bool)fToggle.GetValue(clicker)!, "Escape key must immediately cancel active toggle state");
+                Assert.False((bool)fPhys.GetValue(clicker)!, "Escape key must clear physical trigger down");
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
+
+        [Fact]
+        public void AutoClicker_TriggerKey_TogglesStateCorrectly()
+        {
+            var settings = new AppSettings
+            {
+                ClickerEnabled = true,
+                ClickerMode = "Toggle",
+                ClickerTriggerVk = 0xC0 // ~ / Ё
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhys = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var methodKbd = t.GetMethod("KeyboardHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] kbdData = new byte[32];
+                kbdData[0] = 0xC0; // VK_OEM_3
+                System.Runtime.InteropServices.Marshal.Copy(kbdData, 0, pStruct, 32);
+
+                // Press 1: toggle ON
+                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYDOWN, pStruct });
+                Assert.True((bool)fToggle.GetValue(clicker)!);
+                Assert.True((bool)fPhys.GetValue(clicker)!);
+
+                // Release key
+                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYUP, pStruct });
+                Assert.True((bool)fToggle.GetValue(clicker)!, "Toggle state must remain ON after key release");
+                Assert.False((bool)fPhys.GetValue(clicker)!, "Physical key is released");
+
+                // Press 2: toggle OFF
+                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYDOWN, pStruct });
+                Assert.False((bool)fToggle.GetValue(clicker)!, "Toggle state must flip to OFF on 2nd press");
+                Assert.True((bool)fPhys.GetValue(clicker)!);
+
+                // Release key
+                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYUP, pStruct });
+                Assert.False((bool)fToggle.GetValue(clicker)!);
+                Assert.False((bool)fPhys.GetValue(clicker)!);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
     }
 }

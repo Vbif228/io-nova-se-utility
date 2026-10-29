@@ -16,6 +16,9 @@
     <FileVersion>1.1.0.0</FileVersion>
     <AssemblyTitle>Mouse Control</AssemblyTitle>
     <Product>Mouse Control for IO Nova SE</Product>
+    <Company>IO Nova SE Community</Company>
+    <Description>Driver and configuration utility for IO Nova SE gaming mouse</Description>
+    <Copyright>Copyright © 2026</Copyright>
   </PropertyGroup>
 
   <ItemGroup>

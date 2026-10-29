@@ -801,7 +801,7 @@
                                         <TextBlock Text="Клавиша активации:"
                                                    FontSize="13"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Зажмите эту клавишу и ЛКМ для активации кликов"
+                                        <TextBlock Text="Зажмите клавишу (в режиме Hold) или нажмите для авто-кликов (Toggle). Esc — остановка"
                                                    FontSize="12" Margin="0,3,0,0"
                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>

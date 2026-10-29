@@ -485,6 +485,16 @@ namespace MouseControl.Services
             if (nCode >= 0 && _settings.ClickerEnabled)
             {
                 uint vkCode = (uint)Marshal.ReadInt32(lParam, 0); // KBDLLHOOKSTRUCT.vkCode (offset 0)
+
+                // Emergency stop: Escape immediately cancels active toggle mode
+                if (vkCode == (uint)WinApi.VK_ESCAPE && _toggleState)
+                {
+                    _toggleState = false;
+                    _physicalTriggerDown = false;
+                    _wakeEvent.Set();
+                    return WinApi.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
                 if (IsTriggerKeyMatch(vkCode))
                 {
                     uint flags = (uint)Marshal.ReadInt32(lParam, 8); // flags is at offset 8 (vkCode 4, scanCode 4)
@@ -532,30 +542,21 @@ namespace MouseControl.Services
 
                     // Клавишу-триггер кликер никогда не эмулирует, поэтому GetAsyncKeyState для неё всегда точен:
                     bool asyncTrigger = (WinApi.GetAsyncKeyState(_settings.ClickerTriggerVk) & 0x8000) != 0;
-                    if (!asyncTrigger)
+                    if (!asyncTrigger && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON1 && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON2)
                     {
                         _physicalTriggerDown = false;
                     }
 
-                    // Сбрасываем _physicalLmbDown по GetAsyncKeyState ТОЛЬКО когда кликер НЕ находится в режиме активной стрельбы,
-                    // так как во время стрельбы синтетический MOUSEEVENTF_LEFTUP сам сбрасывает GetAsyncKeyState(VK_LBUTTON).
-                    if (!IsClicking && !_isButtonDown)
-                    {
-                        bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
-                        if (!asyncLmb)
-                        {
-                            _physicalLmbDown = false;
-                        }
-                    }
+                    bool isTriggerActive = asyncTrigger || _physicalTriggerDown;
 
                     bool shouldClick;
                     if (_settings.ClickerMode == "Toggle")
                     {
-                        shouldClick = _toggleState && _physicalLmbDown;
+                        shouldClick = _toggleState;
                     }
                     else // Hold mode
                     {
-                        shouldClick = asyncTrigger && _physicalLmbDown;
+                        shouldClick = isTriggerActive;
                     }
 
                     if (shouldClick)
@@ -600,6 +601,10 @@ namespace MouseControl.Services
 
                         WinApi.mouse_event(WinApi.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
                         _isButtonDown = false;
+
+                        Interlocked.Increment(ref _totalLmbClicks);
+                        Interlocked.Increment(ref _sessionLmbClicks);
+                        ScheduleClicksDispatch();
 
                         try
                         {
