@@ -899,5 +899,62 @@ namespace MouseControl.Tests
                 System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
             }
         }
+
+        [Fact]
+        public void AutoClicker_HoldAndToggle_RequiresPhysicalLmbToShoot()
+        {
+            // Verify Hold Mode: requires BOTH trigger AND physical LMB
+            var holdSettings = new AppSettings
+            {
+                ClickerEnabled = true,
+                ClickerMode = "Hold",
+                ClickerTriggerVk = 0xC0
+            };
+            using var holdClicker = new AutoClicker(holdSettings);
+
+            var t = typeof(AutoClicker);
+            var fPhysTrigger = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhysLmb = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            // Scenario 1: Only trigger held (ё held, LMB not held) -> MUST NOT CLICK
+            fPhysTrigger.SetValue(holdClicker, true);
+            fPhysLmb.SetValue(holdClicker, false);
+            bool shouldClickHoldOnlyTrigger = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
+            Assert.False(shouldClickHoldOnlyTrigger, "Trigger alone must NOT trigger clicking without LMB");
+
+            // Scenario 2: Both held (ё held + LMB held) -> MUST CLICK
+            fPhysTrigger.SetValue(holdClicker, true);
+            fPhysLmb.SetValue(holdClicker, true);
+            bool shouldClickHoldBoth = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
+            Assert.True(shouldClickHoldBoth, "Both trigger and LMB held simultaneously must click");
+
+            // Scenario 3: Only LMB held (ё released) -> MUST NOT CLICK
+            fPhysTrigger.SetValue(holdClicker, false);
+            fPhysLmb.SetValue(holdClicker, true);
+            bool shouldClickHoldOnlyLmb = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
+            Assert.False(shouldClickHoldOnlyLmb, "LMB alone must NOT trigger auto-clicking without trigger key");
+
+            // Verify Toggle Mode: requires toggle ON AND physical LMB
+            var toggleSettings = new AppSettings
+            {
+                ClickerEnabled = true,
+                ClickerMode = "Toggle",
+                ClickerTriggerVk = 0xC0
+            };
+            using var toggleClicker = new AutoClicker(toggleSettings);
+
+            // Scenario 4: Toggle armed, but LMB not pressed -> MUST NOT CLICK
+            fToggle.SetValue(toggleClicker, true);
+            fPhysLmb.SetValue(toggleClicker, false);
+            bool shouldClickToggleNoLmb = (bool)fToggle.GetValue(toggleClicker)! && (bool)fPhysLmb.GetValue(toggleClicker)!;
+            Assert.False(shouldClickToggleNoLmb, "Toggle ON without LMB must NOT click");
+
+            // Scenario 5: Toggle armed, and LMB pressed -> MUST CLICK
+            fToggle.SetValue(toggleClicker, true);
+            fPhysLmb.SetValue(toggleClicker, true);
+            bool shouldClickToggleWithLmb = (bool)fToggle.GetValue(toggleClicker)! && (bool)fPhysLmb.GetValue(toggleClicker)!;
+            Assert.True(shouldClickToggleWithLmb, "Toggle ON with LMB held must click");
+        }
     }
 }

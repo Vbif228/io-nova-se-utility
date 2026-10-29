@@ -359,6 +359,7 @@ namespace MouseControl.Services
                         }
                         _lastPhysicalLmbUpTick = now;
                         _physicalLmbDown = false;
+                        _wakeEvent.Set();
                     }
                     else if (msg == WinApi.WM_RBUTTONDOWN)
                     {
@@ -427,6 +428,7 @@ namespace MouseControl.Services
                                 else
                                 {
                                     _physicalTriggerDown = false;
+                                    _wakeEvent.Set();
                                 }
                             }
                         }
@@ -515,6 +517,7 @@ namespace MouseControl.Services
                         else
                         {
                             _physicalTriggerDown = false;
+                            _wakeEvent.Set();
                         }
                     }
                 }
@@ -549,14 +552,26 @@ namespace MouseControl.Services
 
                     bool isTriggerActive = asyncTrigger || _physicalTriggerDown;
 
+                    // Защита от залипания: сбрасываем _physicalLmbDown по GetAsyncKeyState ТОЛЬКО в моменты покоя,
+                    // когда кликер не производит активных синтетических кликов.
+                    if (!IsClicking && !_isButtonDown)
+                    {
+                        bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
+                        if (!asyncLmb)
+                        {
+                            _physicalLmbDown = false;
+                        }
+                    }
+
+                    // Кликаем ТОЛЬКО при одновременном зажатии триггера И физической ЛКМ:
                     bool shouldClick;
                     if (_settings.ClickerMode == "Toggle")
                     {
-                        shouldClick = _toggleState;
+                        shouldClick = _toggleState && _physicalLmbDown;
                     }
                     else // Hold mode
                     {
-                        shouldClick = isTriggerActive;
+                        shouldClick = isTriggerActive && _physicalLmbDown;
                     }
 
                     if (shouldClick)

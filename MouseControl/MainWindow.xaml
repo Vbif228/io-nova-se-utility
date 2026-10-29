@@ -730,7 +730,7 @@
                                                FontSize="15" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}" />
                                     <TextBlock x:Name="TxtClickerStatus"
-                                               Text="Готов к работе (активация клавишей)"
+                                               Text="Готов к работе (зажмите клавишу + ЛКМ)"
                                                FontSize="13" Margin="0,4,0,0"
                                                Foreground="{DynamicResource AccentColorBrush}" />
                                     <TextBlock Text="Имитирует непрерывные аппаратные нажатия ЛКМ на уровне Win32 API."
@@ -801,7 +801,7 @@
                                         <TextBlock Text="Клавиша активации:"
                                                    FontSize="13"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Зажмите клавишу (в режиме Hold) или нажмите для авто-кликов (Toggle). Esc — остановка"
+                                        <TextBlock Text="Зажмите эту клавишу и ЛКМ одновременно для авто-кликов. Esc — остановка"
                                                    FontSize="12" Margin="0,3,0,0"
                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
