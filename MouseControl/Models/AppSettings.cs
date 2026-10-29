@@ -15,7 +15,7 @@ namespace MouseControl.Models
         public bool MinimizeToTrayOnClose { get; set; } = true;
 
         // Auto Clicker
-        public bool ClickerEnabled { get; set; } = true;
+        public bool ClickerEnabled { get; set; } = false;
         public int ClickerCps { get; set; } = 25;
         public bool ClickerHumanizer { get; set; } = true;
         public string ClickerMode { get; set; } = "Hold"; // "Hold" or "Toggle"
@@ -35,8 +35,8 @@ namespace MouseControl.Models
         public bool SensorMotionSync { get; set; } = true;
 
         // Debounce Filter (Anti-Double-Click)
-        public bool DebounceEnabled { get; set; } = true;
-        public int DebounceMs { get; set; } = 20; // 5 to 40 ms, 20 ms recommended for Huano switches
+        public bool DebounceEnabled { get; set; } = false;
+        public int DebounceMs { get; set; } = 10; // 5 to 40 ms, 10 ms recommended for Huano switches
 
         // Switch Lifespan & Odometer (Huano 80M rating)
         public long TotalLmbClicks { get; set; } = 0;

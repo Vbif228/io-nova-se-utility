@@ -122,7 +122,17 @@ $set4 = [NativeDriver]::SetFeature($pRep4, $rep4.Length)
 [System.Runtime.InteropServices.Marshal]::FreeHGlobal($pRep4)
 Write-Host "Report 4 sent! Result: $set4"
 
-Start-Sleep -Milliseconds 600
+Start-Sleep -Milliseconds 300
+
+Write-Host "Sending 1000 Hz Polling Rate Report (Report 6)..."
+[byte[]]$rep6 = 0x06, 0x09, 0x01, 0x01, 0xFE, 0x00, 0x00, 0x00, 0x00
+$pRep6 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($rep6.Length)
+[System.Runtime.InteropServices.Marshal]::Copy($rep6, 0, $pRep6, $rep6.Length)
+$set6 = [NativeDriver]::SetFeature($pRep6, $rep6.Length)
+[System.Runtime.InteropServices.Marshal]::FreeHGlobal($pRep6)
+Write-Host "Report 6 sent! Result: $set6"
+
+Start-Sleep -Milliseconds 300
 
 [NativeDriver]::Close_FeatureDevice()
 Write-Host "ALL FACTORY SETTINGS RESTORED SUCCESSFULLY!"

@@ -208,10 +208,15 @@ namespace MouseControl.Native
                     _isWired = false;
                     _isCharging = false;
 
-                    // USB Dongle is present. Check if mouse has communicated recently (within 60 seconds).
-                    // If the mouse was switched OFF or went to sleep, it explicitly reports wp == 0 in WndProc.
-                    bool isRecent = (Environment.TickCount64 - _lastOnlineTick) < 60_000;
-                    connected = _isConnected && isRecent;
+                    // USB Dongle is present. Real sleep or power switch off is explicitly reported via wp == 0 in WndProc.
+                    if (_lastOnlineTick == 0)
+                    {
+                        connected = true;
+                    }
+                    else
+                    {
+                        connected = _isConnected;
+                    }
 
                     battery = connected ? _currentBattery : -1;
                     charging = false;
@@ -237,18 +242,21 @@ namespace MouseControl.Native
                 {
                     int vid = 0x1D57;
                     int pid = hasWired ? 0x2015 : 0xFA60;
-                    lock (_featureLock)
-                    {
-                        try
-                        {
-                            _setVidPid?.Invoke(vid, pid);
-                        }
-                        catch { }
-                    }
 
                     if (_hWnd != IntPtr.Zero)
                     {
                         WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)vid, (IntPtr)pid);
+                    }
+                    else
+                    {
+                        lock (_featureLock)
+                        {
+                            try
+                            {
+                                _setVidPid?.Invoke(vid, pid);
+                            }
+                            catch { }
+                        }
                     }
                 }
             }
@@ -306,7 +314,7 @@ namespace MouseControl.Native
                     // Pass 0 for btnMsg: We only monitor device/battery/DPI status via WM_APP_DEVICE.
                     // We explicitly DO NOT monitor mouse buttons to prevent any input latency or hook overhead.
                     _openMonitor(_hWnd, WM_APP_DEVICE, 0);
-                    WinApi.SetTimer(_hWnd, (UIntPtr)1, 5000, IntPtr.Zero); // 5-second periodic connection check
+                    WinApi.SetTimer(_hWnd, (UIntPtr)1, 30000, IntPtr.Zero); // 30-second periodic connection check
                 }
 
                 // Zero-polling GetMessage loop: blocks with 0% CPU until WM_APP_DEVICE or WM_TIMER arrives.
@@ -410,6 +418,7 @@ namespace MouseControl.Native
                 if (wp == 0)
                 {
                     // Mouse turned OFF or entered sleep mode
+                    _lastOnlineTick = Environment.TickCount64;
                     bool changed;
                     lock (_stateLock)
                     {
@@ -836,13 +845,34 @@ namespace MouseControl.Native
                     {
                         Marshal.Copy(sensorReport, 0, pSensor, sensorReport.Length);
                         int res = _setFeature(pSensor, sensorReport.Length);
-                        Thread.Sleep(500);
-                        return res != 0;
+                        Thread.Sleep(300);
+
+                        byte[] pollReport = BuildPollingRateReport(cfg.SensorPollingRate);
+                        IntPtr pPoll = Marshal.AllocHGlobal(pollReport.Length);
+                        int resPoll = 0;
+                        try
+                        {
+                            Marshal.Copy(pollReport, 0, pPoll, pollReport.Length);
+                            resPoll = _setFeature(pPoll, pollReport.Length);
+                            Thread.Sleep(200);
+                        }
+                        finally
+                        {
+                            Marshal.FreeHGlobal(pPoll);
+                        }
+
+                        return res != 0 && resPoll != 0;
                     }
                     finally
                     {
                         Marshal.FreeHGlobal(pSensor);
-                        _closeFeature();
+                        try { _closeFeature(); } catch { }
+
+                        if (_hWnd != IntPtr.Zero)
+                        {
+                            int pid = wired ? 0x2015 : 0xFA60;
+                            WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)0x1D57, (IntPtr)pid);
+                        }
                     }
                 }
                 catch
@@ -899,12 +929,32 @@ namespace MouseControl.Native
                         // Allow mouse MCU firmware sufficient time to commit settings (matches OEM Mouse.exe behavior)
                         Thread.Sleep(300);
 
-                        return resSensor != 0;
+                        byte[] pollReport = BuildPollingRateReport(settings.SensorPollingRate);
+                        IntPtr pPoll = Marshal.AllocHGlobal(pollReport.Length);
+                        int resPoll = 0;
+                        try
+                        {
+                            Marshal.Copy(pollReport, 0, pPoll, pollReport.Length);
+                            resPoll = _setFeature(pPoll, pollReport.Length);
+                            Thread.Sleep(150);
+                        }
+                        finally
+                        {
+                            Marshal.FreeHGlobal(pPoll);
+                        }
+
+                        return resSensor != 0 && resPoll != 0;
                     }
                     finally
                     {
                         Marshal.FreeHGlobal(pSensor);
-                        _closeFeature();
+                        try { _closeFeature(); } catch { }
+
+                        if (_hWnd != IntPtr.Zero)
+                        {
+                            int pid = wired ? 0x2015 : 0xFA60;
+                            WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)0x1D57, (IntPtr)pid);
+                        }
                     }
                 }
                 catch

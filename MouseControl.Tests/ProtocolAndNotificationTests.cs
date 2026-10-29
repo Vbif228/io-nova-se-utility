@@ -586,5 +586,218 @@ namespace MouseControl.Tests
 
             Assert.Equal(expected, clicker.IsTriggerKeyMatch(hookVk));
         }
+
+        [Fact]
+        public void AppSettings_Defaults_SafeForHooksAndDebounce()
+        {
+            var settings = new AppSettings();
+
+            Assert.False(settings.ClickerEnabled, "AutoClicker must be disabled by default to prevent unwanted global hooks");
+            Assert.False(settings.DebounceEnabled, "Debounce filter must be disabled by default to prevent input latency");
+            Assert.Equal(10, settings.DebounceMs);
+        }
+
+        [Fact]
+        public void BuildPollingRateReport_1000Hz_ExactReport6Match()
+        {
+            byte[] report = MouseDriver.BuildPollingRateReport(1000);
+            byte[] expected = new byte[] { 0x06, 0x09, 0x01, 0x01, 0xFE, 0x00, 0x00, 0x00, 0x00 };
+
+            Assert.Equal(expected, report);
+        }
+
+        [Fact]
+        public void SendFactoryReset_GracefullyExecutesInHeadless()
+        {
+            using var driver = new MouseDriver();
+            bool result = driver.SendFactoryReset();
+            Assert.False(result);
+        }
+
+        [Fact]
+        public void AutoClicker_UpdateHookState_ResetsTriggerAndToggle()
+        {
+            var settings = new AppSettings();
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fTrigger = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            fTrigger.SetValue(clicker, true);
+            fToggle.SetValue(clicker, true);
+
+            clicker.UpdateHookState();
+
+            Assert.False((bool)fTrigger.GetValue(clicker)!);
+            Assert.False((bool)fToggle.GetValue(clicker)!);
+        }
+
+        [Fact]
+        public void AutoClicker_Debounce_AllowsContactRecoveryAfterLongDrag()
+        {
+            var settings = new AppSettings
+            {
+                DebounceEnabled = true,
+                DebounceMs = 10
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fLastDown = t.GetField("_lastPhysicalLmbDownTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fLastUp = t.GetField("_lastPhysicalLmbUpTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var method = t.GetMethod("MouseHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            // Allocate MSLLHOOKSTRUCT (at least 16 bytes, flags at offset 12 = 0)
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] zero = new byte[32];
+                System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
+
+                // Case 1: Long hold (150ms > 80ms) followed by quick chatter 2ms later
+                long now = Environment.TickCount64;
+                fLastDown.SetValue(clicker, now - 152);
+                fLastUp.SetValue(clicker, now - 2); // diffUp = 2ms, lastHoldDuration = 150ms
+
+                IntPtr result = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONDOWN, pStruct })!;
+                Assert.Equal(IntPtr.Zero, result); // Must NOT be suppressed (return 0 / CallNextHookEx)
+
+                // Case 2: Short click (20ms < 80ms) followed by quick chatter 2ms later (< 10ms threshold)
+                now = Environment.TickCount64;
+                fLastDown.SetValue(clicker, now - 22);
+                fLastUp.SetValue(clicker, now - 2); // diffUp = 2ms, lastHoldDuration = 20ms
+
+                // Reset _physicalLmbDown to false so debounce check activates
+                var fPhysDown = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                fPhysDown.SetValue(clicker, false);
+
+                result = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONDOWN, pStruct })!;
+                Assert.Equal((IntPtr)1, result); // Must be suppressed
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
+
+        [Fact]
+        public void AutoClicker_Debounce_PairedPhantomUpSuppressed_FinalUpAllowed()
+        {
+            var settings = new AppSettings
+            {
+                DebounceEnabled = true,
+                DebounceMs = 10
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fSuppressed = t.GetField("_lmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fSuppressedTick = t.GetField("_lastLmbSuppressedTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhysDown = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var method = t.GetMethod("MouseHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] zero = new byte[32];
+                System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
+
+                // Scenario 1: Quick paired phantom UP (e.g. 3ms after suppressed phantom DOWN)
+                long now = Environment.TickCount64;
+                fSuppressed.SetValue(clicker, true);
+                fSuppressedTick.SetValue(clicker, now - 3);
+                fPhysDown.SetValue(clicker, false);
+
+                IntPtr resPaired = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONUP, pStruct })!;
+                Assert.Equal((IntPtr)1, resPaired); // Paired phantom UP must be suppressed!
+                Assert.False((bool)fSuppressed.GetValue(clicker)!);
+
+                // Scenario 2: Final real UP after button was held down (e.g. 150ms after contact recovery DOWN)
+                now = Environment.TickCount64;
+                fSuppressed.SetValue(clicker, true);
+                fSuppressedTick.SetValue(clicker, now - 150);
+                fPhysDown.SetValue(clicker, true);
+
+                IntPtr resFinal = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONUP, pStruct })!;
+                Assert.Equal(IntPtr.Zero, resFinal); // Final UP must NOT be suppressed (sent to Windows)!
+                Assert.False((bool)fSuppressed.GetValue(clicker)!);
+                Assert.False((bool)fPhysDown.GetValue(clicker)!);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
+
+        [Fact]
+        public void AutoClicker_Rmb_Debounce_PairedPhantomUpSuppressed_FinalUpAllowed()
+        {
+            var settings = new AppSettings
+            {
+                DebounceEnabled = true,
+                DebounceMs = 10
+            };
+            using var clicker = new AutoClicker(settings);
+
+            var t = typeof(AutoClicker);
+            var fSuppressed = t.GetField("_rmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fSuppressedTick = t.GetField("_lastRmbSuppressedTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fPhysDown = t.GetField("_physicalRmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var method = t.GetMethod("MouseHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+            try
+            {
+                byte[] zero = new byte[32];
+                System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
+
+                // Quick paired phantom UP on RMB
+                long now = Environment.TickCount64;
+                fSuppressed.SetValue(clicker, true);
+                fSuppressedTick.SetValue(clicker, now - 4);
+                fPhysDown.SetValue(clicker, false);
+
+                IntPtr resPaired = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_RBUTTONUP, pStruct })!;
+                Assert.Equal((IntPtr)1, resPaired);
+                Assert.False((bool)fSuppressed.GetValue(clicker)!);
+
+                // Final real UP on RMB
+                now = Environment.TickCount64;
+                fSuppressed.SetValue(clicker, true);
+                fSuppressedTick.SetValue(clicker, now - 120);
+                fPhysDown.SetValue(clicker, true);
+
+                IntPtr resFinal = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_RBUTTONUP, pStruct })!;
+                Assert.Equal(IntPtr.Zero, resFinal);
+                Assert.False((bool)fSuppressed.GetValue(clicker)!);
+                Assert.False((bool)fPhysDown.GetValue(clicker)!);
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
+            }
+        }
+
+        [Fact]
+        public void MouseDriver_WndProc_SleepPacket_UpdatesLastOnlineTick_PreventsReconnectionFlicker()
+        {
+            using var driver = new MouseDriver();
+            var t = typeof(MouseDriver);
+            var fLastOnline = t.GetField("_lastOnlineTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var fConnected = t.GetField("_isConnected", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            // Initially before any packets, _lastOnlineTick is 0
+            Assert.Equal(0L, (long)fLastOnline.GetValue(driver)!);
+
+            // Simulate wp == 0 (mouse turned off / sleep packet)
+            const uint WM_APP_DEVICE = 0x4000;
+            driver.WndProc(IntPtr.Zero, WM_APP_DEVICE, IntPtr.Zero, IntPtr.Zero);
+
+            // _lastOnlineTick should now be set (> 0) and _isConnected false
+            long tick = (long)fLastOnline.GetValue(driver)!;
+            Assert.True(tick > 0, "_lastOnlineTick must be updated on sleep/off packet");
+            Assert.False((bool)fConnected.GetValue(driver)!, "Mouse must be marked disconnected");
+        }
     }
 }

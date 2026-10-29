@@ -138,7 +138,7 @@ namespace MouseControl
 
             ChkDebounceMaster.IsChecked = _settings.DebounceEnabled;
             SliderDebounce.Value = _settings.DebounceMs;
-            TxtDebounceVal.Text = $"{_settings.DebounceMs} мс{(_settings.DebounceMs == 20 ? " (рекомендуется для Huano)" : "")}";
+            TxtDebounceVal.Text = $"{_settings.DebounceMs} мс{(_settings.DebounceMs == 10 ? " (рекомендуется)" : "")}";
 
             ChkStartup.IsChecked = StartupManager.IsStartupEnabled();
             ChkMinimizeOnClose.IsChecked = _settings.MinimizeToTrayOnClose;
@@ -553,6 +553,7 @@ namespace MouseControl
             if (!IsLoaded) return;
             _settings.ClickerMode = RadioModeToggle.IsChecked == true ? "Toggle" : "Hold";
             _settings.Save();
+            ((App)Application.Current).AutoClicker?.UpdateHookState();
         }
 
         private void ChkDebounceMaster_Changed(object sender, RoutedEventArgs e)
@@ -567,7 +568,7 @@ namespace MouseControl
         {
             if (!IsLoaded) return;
             int val = (int)SliderDebounce.Value;
-            TxtDebounceVal.Text = $"{val} мс{(val == 20 ? " (рекомендуется для Huano)" : "")}";
+            TxtDebounceVal.Text = $"{val} мс{(val == 10 ? " (рекомендуется)" : "")}";
             _settings.DebounceMs = val;
             _settings.Save();
         }
@@ -650,6 +651,7 @@ namespace MouseControl
                     _settings.ClickerTriggerVk = 0xC0;
                     _settings.ClickerTriggerKeyName = "Ё ( ~ )";
                     _settings.Save();
+                    ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
                     return;
@@ -679,6 +681,7 @@ namespace MouseControl
                 _settings.ClickerTriggerVk = vk;
                 _settings.ClickerTriggerKeyName = keyText;
                 _settings.Save();
+                ((App)Application.Current).AutoClicker?.UpdateHookState();
 
                 TxtKeyName.Text = keyText;
                 e.Handled = true;
@@ -695,6 +698,7 @@ namespace MouseControl
                     _settings.ClickerTriggerVk = WinApi.VK_XBUTTON1;
                     _settings.ClickerTriggerKeyName = "Mouse 4 (Боковая 1)";
                     _settings.Save();
+                    ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
                 }
@@ -704,6 +708,7 @@ namespace MouseControl
                     _settings.ClickerTriggerVk = WinApi.VK_XBUTTON2;
                     _settings.ClickerTriggerKeyName = "Mouse 5 (Боковая 2)";
                     _settings.Save();
+                    ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
                 }
@@ -713,6 +718,7 @@ namespace MouseControl
                     _settings.ClickerTriggerVk = WinApi.VK_MBUTTON;
                     _settings.ClickerTriggerKeyName = "Mouse 3 (Колёсико)";
                     _settings.Save();
+                    ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
                 }
@@ -723,6 +729,7 @@ namespace MouseControl
                     _settings.ClickerTriggerVk = 0xC0;
                     _settings.ClickerTriggerKeyName = "Ё ( ~ )";
                     _settings.Save();
+                    ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
                     e.Handled = true;
                 }

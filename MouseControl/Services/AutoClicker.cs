@@ -33,6 +33,8 @@ namespace MouseControl.Services
         private long _lastPhysicalRmbUpTick = 0;
         private bool _lmbDownSuppressed = false;
         private bool _rmbDownSuppressed = false;
+        private long _lastLmbSuppressedTick = 0;
+        private long _lastRmbSuppressedTick = 0;
         private readonly ManualResetEventSlim _wakeEvent = new(false);
 
         private long _totalLmbClicks = 0;
@@ -156,6 +158,8 @@ namespace MouseControl.Services
 
         public void UpdateHookState()
         {
+            _physicalTriggerDown = false;
+            _toggleState = false;
             if (_hookThreadNativeId != 0)
             {
                 WinApi.PostThreadMessage(_hookThreadNativeId, WM_UPDATE_HOOKS, UIntPtr.Zero, IntPtr.Zero);
@@ -230,8 +234,9 @@ namespace MouseControl.Services
 
                 // Mouse hook is needed for AutoClicker OR Debounce
                 bool needMouse = _settings.ClickerEnabled || _settings.DebounceEnabled;
-                // Keyboard hook is ONLY needed if Clicker is enabled
-                bool needKbd = _settings.ClickerEnabled;
+                // Keyboard hook is ONLY needed if Clicker is enabled and trigger is not a side mouse button
+                bool isMouseTrigger = _settings.ClickerTriggerVk == WinApi.VK_XBUTTON1 || _settings.ClickerTriggerVk == WinApi.VK_XBUTTON2;
+                bool needKbd = _settings.ClickerEnabled && !isMouseTrigger;
 
                 IntPtr hMod = WinApi.GetModuleHandle(null);
 
@@ -315,13 +320,16 @@ namespace MouseControl.Services
                     {
                         if (_settings.DebounceEnabled && !_physicalLmbDown)
                         {
-                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 50);
+                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 4, 30);
                             long diffUp = now - _lastPhysicalLmbUpTick;
+                            long lastHoldDuration = _lastPhysicalLmbUpTick - _lastPhysicalLmbDownTick;
 
-                            if (_lastPhysicalLmbUpTick > 0 && diffUp < debounceThreshold)
+                            // Подавляем только быстрый после-отпускной дребезг (bounce), не трогая восстановление после долгого зажима (drag/spray > 80ms)
+                            if (_lastPhysicalLmbUpTick > 0 && diffUp < debounceThreshold && lastHoldDuration >= 0 && lastHoldDuration < 80)
                             {
                                 _lmbDownSuppressed = true;
-                                return (IntPtr)1; // Suppress phantom bounce
+                                _lastLmbSuppressedTick = now;
+                                return (IntPtr)1;
                             }
                         }
 
@@ -339,7 +347,15 @@ namespace MouseControl.Services
                         if (_lmbDownSuppressed)
                         {
                             _lmbDownSuppressed = false;
-                            return (IntPtr)1;
+                            long diffSuppressed = now - _lastLmbSuppressedTick;
+                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 4, 30);
+
+                            // Блокируем только парный UP от подавленного фантомного клика (дребезг в пределах threshold * 2).
+                            // Финальный UP от реального зажатия кнопки пропускаем дальше в Windows.
+                            if (diffSuppressed < debounceThreshold * 2)
+                            {
+                                return (IntPtr)1;
+                            }
                         }
                         _lastPhysicalLmbUpTick = now;
                         _physicalLmbDown = false;
@@ -348,13 +364,16 @@ namespace MouseControl.Services
                     {
                         if (_settings.DebounceEnabled && !_physicalRmbDown)
                         {
-                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 50);
+                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 4, 30);
                             long diffUp = now - _lastPhysicalRmbUpTick;
+                            long lastHoldDuration = _lastPhysicalRmbUpTick - _lastPhysicalRmbDownTick;
 
-                            if (_lastPhysicalRmbUpTick > 0 && diffUp < debounceThreshold)
+                            // Подавляем только быстрый после-отпускной дребезг (bounce), не трогая восстановление после долгого зажима (drag/spray > 80ms)
+                            if (_lastPhysicalRmbUpTick > 0 && diffUp < debounceThreshold && lastHoldDuration >= 0 && lastHoldDuration < 80)
                             {
                                 _rmbDownSuppressed = true;
-                                return (IntPtr)1; // Suppress phantom bounce
+                                _lastRmbSuppressedTick = now;
+                                return (IntPtr)1;
                             }
                         }
 
@@ -371,7 +390,15 @@ namespace MouseControl.Services
                         if (_rmbDownSuppressed)
                         {
                             _rmbDownSuppressed = false;
-                            return (IntPtr)1;
+                            long diffSuppressed = now - _lastRmbSuppressedTick;
+                            int debounceThreshold = Math.Clamp(_settings.DebounceMs, 4, 30);
+
+                            // Блокируем только парный UP от подавленного фантомного клика (дребезг в пределах threshold * 2).
+                            // Финальный UP от реального зажатия кнопки пропускаем дальше в Windows.
+                            if (diffSuppressed < debounceThreshold * 2)
+                            {
+                                return (IntPtr)1;
+                            }
                         }
                         _lastPhysicalRmbUpTick = now;
                         _physicalRmbDown = false;
