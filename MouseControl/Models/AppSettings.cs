@@ -59,6 +59,22 @@ namespace MouseControl.Models
         );
         private static readonly string SettingsPath = Path.Combine(SettingsDir, "settings.json");
 
+        public AppSettings CreateSensorSnapshot()
+        {
+            return new AppSettings
+            {
+                SensorActiveDpiStage = SensorActiveDpiStage,
+                SensorDpiStages = SensorDpiStages == null ? new AppSettings().SensorDpiStages : (int[])SensorDpiStages.Clone(),
+                SensorDpiColors = SensorDpiColors == null ? new AppSettings().SensorDpiColors : (string[])SensorDpiColors.Clone(),
+                SensorPollingRate = SensorPollingRate,
+                SensorLod = SensorLod,
+                SensorKeyDebounceMs = SensorKeyDebounceMs,
+                SensorAngleSnapping = SensorAngleSnapping,
+                SensorRippleControl = SensorRippleControl,
+                SensorMotionSync = SensorMotionSync
+            };
+        }
+
         public static AppSettings Load()
         {
             lock (_fileLock)
@@ -68,21 +84,7 @@ namespace MouseControl.Models
                     if (File.Exists(SettingsPath))
                     {
                         string json = File.ReadAllText(SettingsPath);
-                        var loaded = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
-                        if (loaded != null)
-                        {
-                            if (loaded.SensorDpiStages == null || loaded.SensorDpiStages.Length != 6)
-                                loaded.SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 };
-                            if (loaded.SensorDpiColors == null || loaded.SensorDpiColors.Length != 6)
-                                loaded.SensorDpiColors = new string[] { "#FFFF00", "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF" };
-                            if (loaded.SensorActiveDpiStage < 1 || loaded.SensorActiveDpiStage > 6)
-                                loaded.SensorActiveDpiStage = 2;
-                            if (string.IsNullOrEmpty(loaded.SensorLod))
-                                loaded.SensorLod = "1mm";
-                            if (loaded.SensorPollingRate != 125 && loaded.SensorPollingRate != 250 && loaded.SensorPollingRate != 500 && loaded.SensorPollingRate != 1000)
-                                loaded.SensorPollingRate = 1000;
-                            return loaded;
-                        }
+                        return FromJson(json);
                     }
                 }
                 catch
@@ -91,6 +93,33 @@ namespace MouseControl.Models
                 }
                 return new AppSettings();
             }
+        }
+
+        internal static AppSettings FromJson(string json)
+        {
+            var settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions) ?? new AppSettings();
+            settings.Theme = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark";
+            settings.ClickerMode = string.Equals(settings.ClickerMode, "Toggle", StringComparison.OrdinalIgnoreCase) ? "Toggle" : "Hold";
+            settings.ClickerCps = Math.Clamp(settings.ClickerCps, 1, 60);
+            settings.DebounceMs = Math.Clamp(settings.DebounceMs, 5, 40);
+            settings.BatteryWarningThreshold2 = Math.Clamp(settings.BatteryWarningThreshold2, 5, 20);
+            settings.BatteryWarningThreshold1 = Math.Clamp(settings.BatteryWarningThreshold1,
+                settings.BatteryWarningThreshold2 + 5, 40);
+            if (settings.SensorDpiStages == null || settings.SensorDpiStages.Length != 6)
+                settings.SensorDpiStages = new AppSettings().SensorDpiStages;
+            for (int i = 0; i < settings.SensorDpiStages.Length; i++)
+                settings.SensorDpiStages[i] = Math.Clamp(settings.SensorDpiStages[i], 100, 12000);
+            if (settings.SensorDpiColors == null || settings.SensorDpiColors.Length != 6)
+                settings.SensorDpiColors = new AppSettings().SensorDpiColors;
+            if (settings.SensorActiveDpiStage < 1 || settings.SensorActiveDpiStage > 6)
+                settings.SensorActiveDpiStage = 2;
+            if (settings.SensorPollingRate != 125 && settings.SensorPollingRate != 250 &&
+                settings.SensorPollingRate != 500 && settings.SensorPollingRate != 1000)
+                settings.SensorPollingRate = 1000;
+            settings.SensorLod = settings.SensorLod == "2mm" ? "2mm" : "1mm";
+            settings.TotalLmbClicks = Math.Max(0, settings.TotalLmbClicks);
+            settings.TotalRmbClicks = Math.Max(0, settings.TotalRmbClicks);
+            return settings;
         }
 
         public void Save()

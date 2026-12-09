@@ -1,5 +1,5 @@
 #define MyAppName "Mouse Control"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.5"
 #define MyAppPublisher "Mouse Control Team"
 #define MyAppExeName "MouseControl.exe"
 
@@ -17,12 +17,12 @@ OutputBaseFilename=MouseControl_Setup
 SetupIconFile=..\MouseControl\app.ico
 Compression=lzma/max
 SolidCompression=no
-VersionInfoVersion=1.1.1.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany=IO Nova SE Community
 VersionInfoDescription=Mouse Control Setup for IO Nova SE
 VersionInfoCopyright=Copyright (C) 2026 IO Nova SE Community
 VersionInfoProductName=Mouse Control
-VersionInfoProductVersion=1.1.1.0
+VersionInfoProductVersion={#MyAppVersion}.0
 WizardStyle=modern
 PrivilegesRequired=lowest
 CloseApplications=yes

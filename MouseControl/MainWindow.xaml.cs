@@ -15,6 +15,8 @@ namespace MouseControl
     public partial class MainWindow : Window
     {
         private readonly AppSettings _settings;
+        private readonly SensorSettingsEditor _sensorEditor;
+        private bool _hasSensorEdits;
         private bool _isCapturingKey = false;
         private bool _isAdjustingThresh = false;
         private int _testClickCounter = 0;
@@ -49,6 +51,7 @@ namespace MouseControl
             }
 
             _settings = ((App)Application.Current).Settings;
+            _sensorEditor = new SensorSettingsEditor(_settings);
             _activeTabButton = TabBtnBattery;
 
             try
@@ -224,9 +227,6 @@ namespace MouseControl
             }
         }
 
-        private int _lastUiBatteryPercent = -1;
-        private int _uiGlitchConfirmCount = 0;
-
         public void UpdateBatteryDisplay(int percentage, bool isCharging, bool isConnected, bool isWired)
         {
             if (!isConnected)
@@ -245,6 +245,24 @@ namespace MouseControl
                 return;
             }
 
+            if (percentage == MouseDriver.StaleBattery)
+            {
+                var muted = (Brush)FindResource("TextMutedBrush");
+                TxtBatteryPercent.Text = "--%";
+                TxtBatteryStatusSmall.Text = isWired ? "КАБЕЛЬ USB • НЕТ ДАННЫХ" : "НЕТ СВЕЖИХ ДАННЫХ";
+                TxtBatteryStatusSmall.Foreground = muted;
+                IconBadgeCharging.Visibility = isWired ? Visibility.Visible : Visibility.Collapsed;
+                IconBadgeCharging.Fill = muted;
+                IconBadgeDot.Visibility = isWired ? Visibility.Collapsed : Visibility.Visible;
+                IconBadgeDot.Fill = muted;
+                TxtConnectionTitle.Text = isWired ? "Мышь подключена (кабель USB)" : "Мышь подключена (2.4G Wireless)";
+                TxtBatteryModeDesc.Text = isWired
+                    ? "Питание по USB есть. Свежий процент заряда неизвестен."
+                    : "Мышь давно не сообщала заряд. Ждём нового показания.";
+                SetBatteryFill(0, muted);
+                return;
+            }
+
             if (percentage < 0)
             {
                 TxtBatteryPercent.Text = "...%";
@@ -257,8 +275,10 @@ namespace MouseControl
                     IconBadgeCharging.Fill = greenBrush;
                     IconBadgeDot.Visibility = Visibility.Collapsed;
 
-                    TxtConnectionTitle.Text = "Мышь подключена (кабель USB)";
-                    TxtBatteryModeDesc.Text = "Режим: Проводной / Зарядка • Определение уровня...";
+                    TxtConnectionTitle.Text = isWired ? "Мышь подключена (кабель USB)" : "Мышь подключена (2.4G Wireless)";
+                    TxtBatteryModeDesc.Text = isWired
+                        ? "Режим: Проводной • Определение уровня заряда..."
+                        : "Режим: 2.4G / Зарядка • Определение уровня...";
                     SetBatteryFill(0, greenBrush);
                 }
                 else
@@ -276,36 +296,22 @@ namespace MouseControl
                 return;
             }
 
-            // Glitch debounce: if battery abruptly drops from high (>30%) to <= 10%, suppress single-packet anomaly
-            if (!isWired && !isCharging && _lastUiBatteryPercent > 30 && percentage <= 10 && percentage >= 0)
-            {
-                _uiGlitchConfirmCount++;
-                if (_uiGlitchConfirmCount < 2)
-                {
-                    percentage = _lastUiBatteryPercent;
-                }
-            }
-            else
-            {
-                _uiGlitchConfirmCount = 0;
-            }
-
-            _lastUiBatteryPercent = percentage;
-
             int displayPercent = Math.Clamp(percentage, 0, 100);
             TxtBatteryPercent.Text = $"{displayPercent}%";
 
             if (isWired || isCharging)
             {
-                TxtBatteryStatusSmall.Text = "ЗАРЯДКА ПО КАБЕЛЮ";
+                TxtBatteryStatusSmall.Text = displayPercent == 100 ? "ПОЛНОСТЬЮ ЗАРЯЖЕНА" : "ЗАРЯДКА ПО КАБЕЛЮ";
                 var greenBrush = (Brush)FindResource("AccentColorBrush");
                 TxtBatteryStatusSmall.Foreground = greenBrush;
                 IconBadgeCharging.Visibility = Visibility.Visible;
                 IconBadgeCharging.Fill = greenBrush;
                 IconBadgeDot.Visibility = Visibility.Collapsed;
 
-                TxtConnectionTitle.Text = "Мышь подключена (кабель USB)";
-                TxtBatteryModeDesc.Text = "Режим: Проводной / Зарядка • Неограниченно";
+                TxtConnectionTitle.Text = isWired ? "Мышь подключена (кабель USB)" : "Мышь подключена (2.4G Wireless)";
+                TxtBatteryModeDesc.Text = isWired
+                    ? "Режим: Проводной • Питание по USB"
+                    : "Режим: 2.4G • Зарядка по кабелю";
                 SetBatteryFill(displayPercent, greenBrush);
             }
             else
@@ -760,26 +766,24 @@ namespace MouseControl
 
         private void UpdateDpiStagesDisplay()
         {
-            if (_settings.SensorDpiStages == null || _settings.SensorDpiStages.Length != 6)
-                _settings.SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 };
-
-            TxtStageDpi1.Text = _settings.SensorDpiStages[0].ToString();
-            TxtStageDpi2.Text = _settings.SensorDpiStages[1].ToString();
-            TxtStageDpi3.Text = _settings.SensorDpiStages[2].ToString();
-            TxtStageDpi4.Text = _settings.SensorDpiStages[3].ToString();
-            TxtStageDpi5.Text = _settings.SensorDpiStages[4].ToString();
-            TxtStageDpi6.Text = _settings.SensorDpiStages[5].ToString();
+            var draft = _sensorEditor.Draft;
+            TxtStageDpi1.Text = draft.SensorDpiStages[0].ToString();
+            TxtStageDpi2.Text = draft.SensorDpiStages[1].ToString();
+            TxtStageDpi3.Text = draft.SensorDpiStages[2].ToString();
+            TxtStageDpi4.Text = draft.SensorDpiStages[3].ToString();
+            TxtStageDpi5.Text = draft.SensorDpiStages[4].ToString();
+            TxtStageDpi6.Text = draft.SensorDpiStages[5].ToString();
 
             try
             {
-                if (_settings.SensorDpiColors != null && _settings.SensorDpiColors.Length == 6)
+                if (draft.SensorDpiColors != null && draft.SensorDpiColors.Length == 6)
                 {
-                    DotStage1.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[0])!;
-                    DotStage2.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[1])!;
-                    DotStage3.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[2])!;
-                    DotStage4.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[3])!;
-                    DotStage5.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[4])!;
-                    DotStage6.Fill = (Brush)new BrushConverter().ConvertFromString(_settings.SensorDpiColors[5])!;
+                    DotStage1.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[0])!;
+                    DotStage2.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[1])!;
+                    DotStage3.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[2])!;
+                    DotStage4.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[3])!;
+                    DotStage5.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[4])!;
+                    DotStage6.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[5])!;
                 }
             }
             catch { }
@@ -821,7 +825,7 @@ namespace MouseControl
             TxtActiveDpiSummary.Text = $"Ступень {activeStage}: {activeDpi} DPI";
 
             int selStage = Math.Clamp(_selectedDpiStage, 1, 6);
-            int currentVal = _settings.SensorDpiStages[selStage - 1];
+            int currentVal = draft.SensorDpiStages[selStage - 1];
             TxtSelectedStageTitle.Text = $"Настройка ступени {selStage}:";
             TxtCurrentStageDpiVal.Text = $"{currentVal} DPI";
 
@@ -835,14 +839,16 @@ namespace MouseControl
             if (stage < 1 || stage > 6) return;
 
             _settings.SensorActiveDpiStage = stage;
-            _selectedDpiStage = stage;
+            if (!_hasSensorEdits) _selectedDpiStage = stage;
             UpdateDpiStagesDisplay();
 
             int activeDpi = (_settings.SensorDpiStages != null && stage <= _settings.SensorDpiStages.Length)
                 ? _settings.SensorDpiStages[stage - 1]
                 : 800;
 
-            TxtSensorApplyStatus.Text = $"✓ С мышки переключен DPI: Ступень {stage} ({activeDpi} DPI)";
+            TxtSensorApplyStatus.Text = _hasSensorEdits
+                ? $"Мышь: ступень {stage} ({activeDpi} DPI). Есть несохранённые изменения."
+                : $"✓ С мышки переключен DPI: Ступень {stage} ({activeDpi} DPI)";
             TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
         }
 
@@ -851,7 +857,7 @@ namespace MouseControl
             if (sender is Border border && border.Tag != null && int.TryParse(border.Tag.ToString(), out int stage))
             {
                 _selectedDpiStage = stage;
-                _settings.SensorActiveDpiStage = stage;
+                _hasSensorEdits = true;
                 UpdateDpiStagesDisplay();
                 TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
                 TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -866,7 +872,8 @@ namespace MouseControl
             dpi = Math.Clamp(dpi, 100, 12000);
 
             int stageIdx = Math.Clamp(_selectedDpiStage - 1, 0, 5);
-            _settings.SensorDpiStages[stageIdx] = dpi;
+            _sensorEditor.Draft.SensorDpiStages[stageIdx] = dpi;
+            _hasSensorEdits = true;
             TxtCurrentStageDpiVal.Text = $"{dpi} DPI";
 
             switch (_selectedDpiStage)
@@ -879,7 +886,6 @@ namespace MouseControl
                 case 6: TxtStageDpi6.Text = dpi.ToString(); break;
             }
 
-            TxtActiveDpiSummary.Text = $"Ступень {_selectedDpiStage}: {dpi} DPI";
             TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
             TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         }
@@ -894,27 +900,32 @@ namespace MouseControl
 
         private async void BtnApplySensor_Click(object sender, RoutedEventArgs e)
         {
+            PanelSensor.IsEnabled = false;
             BtnApplySensor.IsEnabled = false;
             BtnResetSensorDefaults.IsEnabled = false;
             try
             {
-                _settings.SensorActiveDpiStage = Math.Clamp(_selectedDpiStage, 1, 6);
-                _settings.Save();
-                var driver = ((App)Application.Current).MouseDriver;
-                if (driver != null)
+                var app = (App)Application.Current;
+                var applied = await _sensorEditor.ApplyAsync(_selectedDpiStage, app.MouseDriver.SendSensorConfiguration);
+                if (applied != null)
                 {
-                    bool hwSent = await Task.Run(() => driver.SendSensorConfiguration(_settings));
-                    int activeDpi = (_settings.SensorDpiStages != null && _settings.SensorActiveDpiStage <= _settings.SensorDpiStages.Length)
-                        ? _settings.SensorDpiStages[_settings.SensorActiveDpiStage - 1]
-                        : 800;
-                    TxtSensorApplyStatus.Text = hwSent
-                        ? $"✓ Ступень {_settings.SensorActiveDpiStage} ({activeDpi} DPI) и профили успешно применены!"
-                        : "✓ Настройки сохранены локально";
+                    _hasSensorEdits = false;
+                    _selectedDpiStage = applied.SensorActiveDpiStage;
+                    UpdateDpiStagesDisplay();
+                    int dpi = applied.SensorDpiStages[applied.SensorActiveDpiStage - 1];
+                    app.TrayManager.UpdateDpiDisplay(applied.SensorActiveDpiStage, dpi);
+                    TxtSensorApplyStatus.Text = $"✓ Ступень {applied.SensorActiveDpiStage} ({dpi} DPI) и профили успешно применены!";
                     TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
+                }
+                else
+                {
+                    TxtSensorApplyStatus.Text = "Не удалось полностью применить настройки. Проверьте подключение и повторите.";
+                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
                 }
             }
             finally
             {
+                PanelSensor.IsEnabled = true;
                 BtnApplySensor.IsEnabled = true;
                 BtnResetSensorDefaults.IsEnabled = true;
             }
@@ -929,39 +940,35 @@ namespace MouseControl
                 "Заводской сброс мыши",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
+            if (res != MessageBoxResult.Yes) return;
 
-            if (res == MessageBoxResult.Yes)
+            PanelSensor.IsEnabled = false;
+            BtnApplySensor.IsEnabled = false;
+            BtnResetSensorDefaults.IsEnabled = false;
+            try
             {
-                BtnApplySensor.IsEnabled = false;
-                BtnResetSensorDefaults.IsEnabled = false;
-                try
+                var app = (App)Application.Current;
+                var applied = await _sensorEditor.ResetAsync(settings => app.MouseDriver.SendFactoryReset(settings));
+                if (applied != null)
                 {
-                    _settings.SensorDpiStages = new int[] { 400, 800, 1600, 3200, 6400, 12000 };
-                    _settings.SensorDpiColors = new string[] { "#FFFF00", "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF" };
-                    _settings.SensorActiveDpiStage = 1;
-                    _selectedDpiStage = 1;
-                    _settings.Save();
-
-                    var driver = ((App)Application.Current).MouseDriver;
-                    bool ok = false;
-                    if (driver != null)
-                    {
-                        ok = await Task.Run(() => driver.SendFactoryReset(_settings));
-                    }
-
-                    LoadSettingsIntoUi();
+                    _hasSensorEdits = false;
+                    _selectedDpiStage = applied.SensorActiveDpiStage;
                     UpdateDpiStagesDisplay();
-
-                    TxtSensorApplyStatus.Text = ok
-                        ? "✓ Заводские настройки мыши (400–12000 DPI) успешно восстановлены!"
-                        : "✓ Заводские настройки применены локально";
+                    app.TrayManager.UpdateDpiDisplay(applied.SensorActiveDpiStage, applied.SensorDpiStages[applied.SensorActiveDpiStage - 1]);
+                    TxtSensorApplyStatus.Text = "✓ Заводские настройки мыши (400–12000 DPI) успешно восстановлены!";
                     TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
                 }
-                finally
+                else
                 {
-                    BtnApplySensor.IsEnabled = true;
-                    BtnResetSensorDefaults.IsEnabled = true;
+                    TxtSensorApplyStatus.Text = "Не удалось полностью сбросить настройки. Проверьте подключение и повторите.";
+                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
                 }
+            }
+            finally
+            {
+                PanelSensor.IsEnabled = true;
+                BtnApplySensor.IsEnabled = true;
+                BtnResetSensorDefaults.IsEnabled = true;
             }
         }
 

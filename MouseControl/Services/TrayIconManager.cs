@@ -150,15 +150,27 @@ namespace MouseControl.Services
             try
             {
                 string tooltip;
-                if (!isConnected || percentage < 0)
+                if (isConnected && percentage == MouseDriver.StaleBattery)
+                {
+                    tooltip = isWired ? "Mouse Control: USB, нет свежих данных о заряде" : "Mouse Control: нет свежих данных о заряде";
+                    _statusItem.Text = isWired ? "USB подключён • Заряд неизвестен" : "Батарея: нет свежих данных";
+                }
+                else if (!isConnected)
                 {
                     tooltip = "Mouse Control: Ожидание мышки...";
                     _statusItem.Text = "Статус: Мышь отключена / спит";
                 }
+                else if (percentage < 0)
+                {
+                    tooltip = isWired ? "Mouse Control: USB, определение заряда..." : "Mouse Control: 2.4G, определение заряда...";
+                    _statusItem.Text = isWired ? "USB подключён • Определение заряда..." : "2.4G подключён • Определение заряда...";
+                }
                 else if (isWired || isCharging)
                 {
-                    tooltip = $"Mouse Control: {percentage}% (Кабель USB / Зарядка)";
-                    _statusItem.Text = $"Батарея: {percentage}% (Кабель USB / Зарядка)";
+                    string mode = isWired ? "USB" : "2.4G / Зарядка";
+                    string charge = percentage == 100 ? "заряжена" : "зарядка";
+                    tooltip = $"Mouse Control: {percentage}% ({mode}, {charge})";
+                    _statusItem.Text = $"Батарея: {percentage}% ({mode}, {charge})";
                 }
                 else
                 {

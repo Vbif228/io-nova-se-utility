@@ -3,6 +3,9 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using MouseControl.Models;
 
 namespace MouseControl.Native
@@ -35,6 +38,7 @@ namespace MouseControl.Native
         private const uint WM_APP_BUTTON = 0x4001;
         private const uint WM_APP_REOPEN_MONITOR = 0x4002;
         private const uint WM_DEVICECHANGE = 0x0219;
+        private uint _monitorMessage = WM_APP_DEVICE;
 
         private readonly object _stateLock = new();
         private IntPtr _hDll = IntPtr.Zero;
@@ -45,6 +49,8 @@ namespace MouseControl.Native
         private Close_FeatureDevice_Delegate? _closeFeature;
         private SetFeature_Delegate? _setFeature;
         private readonly object _featureLock = new();
+        private readonly object _disposeLock = new();
+        private volatile bool _disposed;
 
         private Thread? _pumpThread;
         private volatile bool _running = false;
@@ -56,6 +62,21 @@ namespace MouseControl.Native
         private bool _isConnected = false;
         private bool _isWired = false;
         private long _lastOnlineTick = 0;
+        internal const int StaleBattery = -2;
+        private const long BatteryFreshnessMs = 30 * 60 * 1000;
+        private readonly Func<long> _batteryClock;
+        private readonly Func<(bool hasWired, bool hasWireless)> _detectDevices;
+        private long _lastBatteryTick;
+        private readonly Queue<(int percentage, bool charging, bool connected, bool wired)> _batteryUpdates = new();
+        private bool _publishingBatteryUpdates;
+
+        public MouseDriver() : this(() => Environment.TickCount64) { }
+
+        internal MouseDriver(Func<long> batteryClock, Func<(bool hasWired, bool hasWireless)>? detectDevices = null)
+        {
+            _batteryClock = batteryClock ?? throw new ArgumentNullException(nameof(batteryClock));
+            _detectDevices = detectDevices ?? DetectPnpDevices;
+        }
 
         private int _lastWiredState = -1;
         private int _lastReportedBattery = -999;
@@ -92,53 +113,65 @@ namespace MouseControl.Native
 
         private static string EnsureDriverDllExists()
         {
-            string appDir = AppDomain.CurrentDomain.BaseDirectory;
-            string primaryPath = Path.Combine(appDir, "hiddriver_1.dll");
-            if (File.Exists(primaryPath)) return primaryPath;
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("MouseControl.hiddriver_1.dll");
+            if (stream == null) return string.Empty;
+            using var contents = new MemoryStream();
+            stream.CopyTo(contents);
+            byte[] trustedBytes = contents.ToArray();
 
-            string cwdPath = Path.Combine(Environment.CurrentDirectory, "hiddriver_1.dll");
-            if (File.Exists(cwdPath)) return cwdPath;
-
-            string devPath = Path.GetFullPath(Path.Combine(appDir, @"..\..\..\Original_Driver\hiddriver_1.dll"));
-            if (File.Exists(devPath)) return devPath;
-
-            string localAppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "MouseControl");
-            string localAppDataPath = Path.Combine(localAppDataDir, "hiddriver_1.dll");
-            if (File.Exists(localAppDataPath)) return localAppDataPath;
-
-            try
+            string[] paths =
             {
-                var asm = Assembly.GetExecutingAssembly();
-                using var stream = asm.GetManifestResourceStream("MouseControl.hiddriver_1.dll");
-                if (stream != null)
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hiddriver_1.dll"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Programs", "MouseControl", "hiddriver_1.dll")
+            };
+            foreach (string path in paths)
+            {
+                string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
                 {
-                    try
-                    {
-                        using var fs = new FileStream(primaryPath, FileMode.Create, FileAccess.Write);
-                        stream.CopyTo(fs);
-                        return primaryPath;
-                    }
-                    catch
-                    {
-                        Directory.CreateDirectory(localAppDataDir);
-                        using var fs = new FileStream(localAppDataPath, FileMode.Create, FileAccess.Write);
-                        stream.CopyTo(fs);
-                        return localAppDataPath;
-                    }
+                    if (IsTrustedDriver(path, trustedBytes)) return path;
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(temporary, trustedBytes);
+                    File.Move(temporary, path, overwrite: true);
+                    if (IsTrustedDriver(path, trustedBytes)) return path;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                finally
+                {
+                    try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
                 }
             }
-            catch { }
+            return string.Empty;
+        }
 
-            return primaryPath;
+        internal static bool IsTrustedDriver(string path, byte[] trustedBytes)
+        {
+            if (!File.Exists(path)) return false;
+            using var file = File.OpenRead(path);
+            if (file.Length != trustedBytes.Length) return false;
+            using var sha = SHA256.Create();
+            return CryptographicOperations.FixedTimeEquals(sha.ComputeHash(file), SHA256.HashData(trustedBytes));
         }
 
         public bool Initialize()
+        {
+            lock (_featureLock)
+            {
+                if (_disposed) return false;
+                if (_running) return true;
+                return InitializeCore();
+            }
+        }
+
+        private bool InitializeCore()
         {
             string dllPath = EnsureDriverDllExists();
             if (!File.Exists(dllPath))
                 return false;
 
-            _hDll = WinApi.LoadLibrary(dllPath);
+            _hDll = WinApi.LoadLibraryEx(dllPath, IntPtr.Zero, 0x00000100 | 0x00000800);
             if (_hDll == IntPtr.Zero)
                 return false;
 
@@ -184,15 +217,27 @@ namespace MouseControl.Native
 
         public void RefreshHardwareState()
         {
-            var (hasWired, hasWireless) = DetectPnpDevices();
+            lock (_featureLock)
+            {
+                if (_disposed) return;
+                RefreshHardwareStateCore();
+            }
+        }
 
-            int battery;
-            bool charging;
-            bool wired = hasWired;
+        private void RefreshHardwareStateCore()
+        {
+            var (hasWired, hasWireless) = _detectDevices();
+            int currentWireState = hasWired ? 1 : (hasWireless ? 0 : -1);
+
             bool connected;
 
             lock (_stateLock)
             {
+                // A scan detects USB changes. It cannot refresh the battery reading.
+                if (_lastWiredState == currentWireState && _lastReportedBattery != -999)
+                    return;
+                _lastBatteryTick = _batteryClock();
+                _currentBattery = -1;
                 if (hasWired)
                 {
                     _isWired = true;
@@ -200,8 +245,6 @@ namespace MouseControl.Native
                     connected = true;
                     _lastOnlineTick = Environment.TickCount64;
 
-                    battery = _currentBattery;
-                    charging = _isCharging;
                 }
                 else if (hasWireless)
                 {
@@ -218,8 +261,6 @@ namespace MouseControl.Native
                         connected = _isConnected;
                     }
 
-                    battery = connected ? _currentBattery : -1;
-                    charging = false;
                 }
                 else
                 {
@@ -227,60 +268,34 @@ namespace MouseControl.Native
                     _isCharging = false;
                     connected = false;
                     _currentBattery = -1;
-                    battery = -1;
-                    charging = false;
                 }
 
                 _isConnected = connected;
-            }
-
-            int currentWireState = hasWired ? 1 : (hasWireless ? 0 : -1);
-            if (currentWireState != _lastWiredState)
-            {
                 _lastWiredState = currentWireState;
-                if (hasWired || hasWireless)
-                {
-                    int vid = 0x1D57;
-                    int pid = hasWired ? 0x2015 : 0xFA60;
+                QueueBatteryUpdateLocked();
+            }
 
-                    if (_hWnd != IntPtr.Zero)
+            PublishBatteryUpdates();
+            if (hasWired || hasWireless)
+            {
+                int vid = 0x1D57;
+                int pid = hasWired ? 0x2015 : 0xFA60;
+
+                if (_hWnd != IntPtr.Zero)
+                {
+                    WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)vid, (IntPtr)pid);
+                }
+                else
+                {
+                    lock (_featureLock)
                     {
-                        WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)vid, (IntPtr)pid);
-                    }
-                    else
-                    {
-                        lock (_featureLock)
+                        try
                         {
-                            try
-                            {
-                                _setVidPid?.Invoke(vid, pid);
-                            }
-                            catch { }
+                            _setVidPid?.Invoke(vid, pid);
                         }
+                        catch { }
                     }
                 }
-            }
-
-            bool changed;
-            lock (_stateLock)
-            {
-                changed = (battery != _lastReportedBattery) ||
-                          (charging != _lastReportedCharging) ||
-                          (connected != _lastReportedConnected) ||
-                          (wired != _lastReportedWired);
-
-                if (changed)
-                {
-                    _lastReportedBattery = battery;
-                    _lastReportedCharging = charging;
-                    _lastReportedConnected = connected;
-                    _lastReportedWired = wired;
-                }
-            }
-
-            if (changed)
-            {
-                RaiseBatteryUpdated(battery, charging, connected, wired);
             }
         }
 
@@ -309,12 +324,15 @@ namespace MouseControl.Native
 
                 _hWnd = WinApi.CreateWindowEx(0, className, "MouseMonitor", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
 
-                if (_hWnd != IntPtr.Zero && _openMonitor != null)
+                lock (_featureLock)
                 {
-                    // Pass 0 for btnMsg: We only monitor device/battery/DPI status via WM_APP_DEVICE.
-                    // We explicitly DO NOT monitor mouse buttons to prevent any input latency or hook overhead.
-                    _openMonitor(_hWnd, WM_APP_DEVICE, 0);
-                    WinApi.SetTimer(_hWnd, (UIntPtr)1, 30000, IntPtr.Zero); // 30-second periodic connection check
+                    if (!_disposed && _hWnd != IntPtr.Zero && _openMonitor != null)
+                    {
+                        // Pass 0 for btnMsg: We only monitor device/battery/DPI status via WM_APP_DEVICE.
+                        // We explicitly DO NOT monitor mouse buttons to prevent any input latency or hook overhead.
+                        _openMonitor(_hWnd, _monitorMessage, 0);
+                        WinApi.SetTimer(_hWnd, (UIntPtr)1, 30000, IntPtr.Zero); // 30-second periodic connection check
+                    }
                 }
 
                 // Zero-polling GetMessage loop: blocks with 0% CPU until WM_APP_DEVICE or WM_TIMER arrives.
@@ -322,6 +340,7 @@ namespace MouseControl.Native
                 {
                     if (msg.message == WinApi.WM_TIMER)
                     {
+                        CheckBatteryFreshness();
                         TriggerAsyncHardwareRefresh();
                         continue;
                     }
@@ -338,11 +357,10 @@ namespace MouseControl.Native
                     WinApi.KillTimer(_hWnd, (UIntPtr)1);
                 }
 
-                try
+                lock (_featureLock)
                 {
-                    _closeMonitor?.Invoke();
+                    try { CloseMonitor(); } catch { }
                 }
-                catch { }
 
                 if (_hWnd != IntPtr.Zero)
                 {
@@ -377,15 +395,60 @@ namespace MouseControl.Native
             }
         }
 
+        private void CloseMonitor()
+        {
+            var windows = new List<(IntPtr window, uint thread, IntPtr handle, string className)>();
+            if (_hDll != IntPtr.Zero)
+            {
+                WinApi.EnumWindows((window, _) =>
+                {
+                    uint thread = WinApi.GetWindowThreadProcessId(window, out uint process);
+                    if (process != Environment.ProcessId ||
+                        WinApi.GetClassModule(window, -16) != unchecked((uint)_hDll.ToInt32())) return true;
+                    var name = new StringBuilder(256);
+                    WinApi.GetClassName(window, name, name.Capacity);
+                    windows.Add((window, thread, WinApi.OpenThread(0x00100000, false, thread), name.ToString()));
+                    return true;
+                }, IntPtr.Zero);
+            }
+            try
+            {
+                foreach (var entry in windows)
+                {
+                    // Quit before the OEM closes the window: its GetMessage loop uses a window filter.
+                    WinApi.PostMessage(entry.window, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                    if (entry.handle != IntPtr.Zero)
+                    {
+                        // HID notifications use SendMessage and must finish before the OEM thread can exit.
+                        while (WinApi.WaitForSingleObject(entry.handle, 10) == 0x00000102)
+                            WinApi.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+                    }
+                }
+                _closeMonitor?.Invoke();
+                foreach (var entry in windows)
+                {
+                    // The OEM DLL leaves its window class registered after Close_DevMonitor.
+                    WinApi.UnregisterClass(entry.className, _hDll);
+                }
+            }
+            finally
+            {
+                foreach (var entry in windows)
+                    if (entry.handle != IntPtr.Zero) WinApi.CloseHandle(entry.handle);
+            }
+        }
+
         internal IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
         {
             if (msg == WM_APP_REOPEN_MONITOR)
             {
                 lock (_featureLock)
                 {
+                    if (_disposed) return IntPtr.Zero;
                     try
                     {
-                        _closeMonitor?.Invoke();
+                        _monitorMessage = _monitorMessage >= 0x7FFC ? WM_APP_DEVICE : _monitorMessage + 4;
+                        CloseMonitor();
                         int vid = wParam.ToInt32();
                         int pid = lParam.ToInt32();
                         if (vid != 0 && pid != 0)
@@ -394,7 +457,8 @@ namespace MouseControl.Native
                         }
                         if (_hWnd != IntPtr.Zero)
                         {
-                            _openMonitor?.Invoke(_hWnd, WM_APP_DEVICE, 0);
+                            // A previous monitor may still have messages queued after it closes.
+                            _openMonitor?.Invoke(_hWnd, _monitorMessage, 0);
                         }
                     }
                     catch { }
@@ -402,8 +466,9 @@ namespace MouseControl.Native
                 return IntPtr.Zero;
             }
 
-            if (msg == WM_APP_DEVICE)
+            if (msg == _monitorMessage)
             {
+                if (_disposed) return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
                 long wp = wParam.ToInt64();
                 long lp = lParam.ToInt64();
 
@@ -412,74 +477,43 @@ namespace MouseControl.Native
                 byte dataLow = (byte)(lp & 0xFF);
                 byte dataHigh = (byte)((lp >> 8) & 0xFF);
 
-                bool wired;
-                lock (_stateLock) { wired = _isWired; }
-
                 if (wp == 0)
                 {
                     // Mouse turned OFF or entered sleep mode
                     _lastOnlineTick = Environment.TickCount64;
-                    bool changed;
                     lock (_stateLock)
                     {
-                        bool connected = wired;
+                        bool connected = _isWired;
                         _isConnected = connected;
                         if (!connected)
                         {
                             _currentBattery = -1;
                         }
 
-                        int reportBattery = connected ? _currentBattery : -1;
-                        changed = (reportBattery != _lastReportedBattery) ||
-                                  (_isCharging != _lastReportedCharging) ||
-                                  (connected != _lastReportedConnected) ||
-                                  (wired != _lastReportedWired);
-
-                        if (changed)
-                        {
-                            _lastReportedBattery = reportBattery;
-                            _lastReportedCharging = _isCharging;
-                            _lastReportedConnected = connected;
-                            _lastReportedWired = wired;
-                        }
+                        QueueBatteryUpdateLocked();
                     }
-
-                    if (changed)
-                    {
-                        RaiseBatteryUpdated(wired ? _currentBattery : -1, _isCharging, wired, wired);
-                    }
+                    PublishBatteryUpdates();
                     return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
                 }
 
                 // Any report with valid protocol (header 0x47 'G') indicates device is active and communicating
                 if (header == 0x47)
                 {
+                    if (packetType == 0x40 && dataHigh > 100)
+                        return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
                     _lastOnlineTick = Environment.TickCount64;
-                    bool wakeUp = false;
-                    int wakeBattery = -1;
-                    bool wakeCharging = false;
-                    bool wakeWired = false;
 
                     lock (_stateLock)
                     {
                         _isConnected = true;
                         if (!_lastReportedConnected && packetType != 0x40)
                         {
-                            _lastReportedConnected = true;
-                            _lastReportedBattery = _currentBattery;
-                            _lastReportedCharging = _isCharging;
-                            _lastReportedWired = _isWired;
-                            wakeUp = true;
-                            wakeBattery = _currentBattery;
-                            wakeCharging = _isCharging;
-                            wakeWired = _isWired;
+                            _lastBatteryTick = _batteryClock();
+                            QueueBatteryUpdateLocked();
                         }
                     }
 
-                    if (wakeUp)
-                    {
-                        RaiseBatteryUpdated(wakeBattery, wakeCharging, true, wakeWired);
-                    }
+                    PublishBatteryUpdates();
 
                     // Report ID 3 protocol (header 0x47 'G'):
                     // packetType 0x10: Hardware DPI stage switch (dataLow: active stage 1-6)
@@ -505,40 +539,15 @@ namespace MouseControl.Native
                         byte status = dataLow;
                         int battery = dataHigh;
 
-                        bool isOnline = (battery >= 0 && battery <= 100);
-                        bool connected = wired || isOnline;
-                        bool charging = (status == 2) || wired;
-
-                        bool changed;
                         lock (_stateLock)
                         {
-                            if (connected && isOnline)
-                            {
-                                _currentBattery = battery;
-                            }
-
-                            _isCharging = charging;
-                            _isConnected = connected;
-
-                            int reportBattery = connected ? _currentBattery : -1;
-                            changed = (reportBattery != _lastReportedBattery) ||
-                                      (charging != _lastReportedCharging) ||
-                                      (connected != _lastReportedConnected) ||
-                                      (wired != _lastReportedWired);
-
-                            if (changed)
-                            {
-                                _lastReportedBattery = reportBattery;
-                                _lastReportedCharging = charging;
-                                _lastReportedConnected = connected;
-                                _lastReportedWired = wired;
-                            }
+                            _lastBatteryTick = _batteryClock();
+                            _currentBattery = battery;
+                            _isCharging = status == 2 || status == 3 || _isWired;
+                            _isConnected = true;
+                            QueueBatteryUpdateLocked();
                         }
-
-                        if (changed)
-                        {
-                            RaiseBatteryUpdated(connected ? _currentBattery : -1, charging, connected, wired);
-                        }
+                        PublishBatteryUpdates();
                     }
                 }
             }
@@ -548,6 +557,56 @@ namespace MouseControl.Native
             }
 
             return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
+        }
+
+        internal void CheckBatteryFreshness()
+        {
+            lock (_stateLock)
+            {
+                if (_disposed || !_isConnected || _currentBattery == StaleBattery ||
+                    _batteryClock() - _lastBatteryTick < BatteryFreshnessMs) return;
+
+                _currentBattery = StaleBattery;
+                if (!_isWired) _isCharging = false;
+                QueueBatteryUpdateLocked();
+            }
+            PublishBatteryUpdates();
+        }
+
+        private void QueueBatteryUpdateLocked()
+        {
+            int percentage = _isConnected ? _currentBattery : -1;
+            if (percentage == _lastReportedBattery && _isCharging == _lastReportedCharging &&
+                _isConnected == _lastReportedConnected && _isWired == _lastReportedWired) return;
+
+            _lastReportedBattery = percentage;
+            _lastReportedCharging = _isCharging;
+            _lastReportedConnected = _isConnected;
+            _lastReportedWired = _isWired;
+            _batteryUpdates.Enqueue((percentage, _isCharging, _isConnected, _isWired));
+        }
+
+        private void PublishBatteryUpdates()
+        {
+            lock (_stateLock)
+            {
+                if (_publishingBatteryUpdates) return;
+                _publishingBatteryUpdates = true;
+            }
+            while (true)
+            {
+                (int percentage, bool charging, bool connected, bool wired) next;
+                lock (_stateLock)
+                {
+                    if (_batteryUpdates.Count == 0)
+                    {
+                        _publishingBatteryUpdates = false;
+                        return;
+                    }
+                    next = _batteryUpdates.Dequeue();
+                }
+                RaiseBatteryUpdated(next.percentage, next.charging, next.connected, next.wired);
+            }
         }
 
         private void RaiseDpiStageChanged(int stage)
@@ -810,157 +869,80 @@ namespace MouseControl.Native
 
         public bool SendFactoryReset(AppSettings? settings = null)
         {
-            if (_setFeature == null || _openFeature == null || _closeFeature == null)
-                return false;
-
-            lock (_featureLock)
-            {
-                try
-                {
-                    bool wired;
-                    lock (_stateLock) { wired = _isWired; }
-                    _setVidPid?.Invoke(0x1D57, wired ? 0x2015 : 0xFA60);
-
-                    if (_openFeature() == 0) return false;
-
-                    // Report 12 (0x0C): Factory reset / profile erase packet
-                    byte[] resetReport = new byte[] { 0x0C, 0x0A, 0x01, 0xFE, 0x01, 0xFE, 0x00, 0x00, 0x00, 0x00 };
-                    IntPtr pReset = Marshal.AllocHGlobal(resetReport.Length);
-                    try
-                    {
-                        Marshal.Copy(resetReport, 0, pReset, resetReport.Length);
-                        _setFeature(pReset, resetReport.Length);
-                    }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(pReset);
-                    }
-
-                    Thread.Sleep(500);
-
-                    var cfg = settings ?? new AppSettings();
-                    byte[] sensorReport = BuildSensorReport(cfg);
-                    IntPtr pSensor = Marshal.AllocHGlobal(sensorReport.Length);
-                    try
-                    {
-                        Marshal.Copy(sensorReport, 0, pSensor, sensorReport.Length);
-                        int res = _setFeature(pSensor, sensorReport.Length);
-                        Thread.Sleep(300);
-
-                        byte[] pollReport = BuildPollingRateReport(cfg.SensorPollingRate);
-                        IntPtr pPoll = Marshal.AllocHGlobal(pollReport.Length);
-                        int resPoll = 0;
-                        try
-                        {
-                            Marshal.Copy(pollReport, 0, pPoll, pollReport.Length);
-                            resPoll = _setFeature(pPoll, pollReport.Length);
-                            Thread.Sleep(200);
-                        }
-                        finally
-                        {
-                            Marshal.FreeHGlobal(pPoll);
-                        }
-
-                        return res != 0 && resPoll != 0;
-                    }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(pSensor);
-                        try { _closeFeature(); } catch { }
-
-                        if (_hWnd != IntPtr.Zero)
-                        {
-                            int pid = wired ? 0x2015 : 0xFA60;
-                            WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)0x1D57, (IntPtr)pid);
-                        }
-                    }
-                }
-                catch
-                {
-                    return false;
-                }
-            }
+            return SendConfiguration((settings ?? new AppSettings()).CreateSensorSnapshot(), factoryReset: true);
         }
 
         public bool SendActiveDpiStage(int stage, AppSettings? settings = null)
         {
             if (stage < 1 || stage > 6) return false;
-
-            var cfg = settings != null
-                ? settings
-                : new AppSettings { SensorActiveDpiStage = stage };
-            cfg.SensorActiveDpiStage = stage;
-
-            return SendSensorConfiguration(cfg);
+            var snapshot = (settings ?? new AppSettings()).CreateSensorSnapshot();
+            snapshot.SensorActiveDpiStage = stage;
+            return SendConfiguration(snapshot, factoryReset: false);
         }
 
         public bool SendSensorConfiguration(AppSettings settings)
         {
             if (settings == null) return false;
-            if (_setFeature == null || _openFeature == null || _closeFeature == null)
-                return false;
+            return SendConfiguration(settings.CreateSensorSnapshot(), factoryReset: false);
+        }
 
+        private bool SendConfiguration(AppSettings snapshot, bool factoryReset)
+        {
             lock (_featureLock)
             {
+                if (_disposed || _setFeature == null || _openFeature == null || _closeFeature == null)
+                    return false;
+                bool opened = false;
+                bool wired;
+                lock (_stateLock) { wired = _isWired; }
+                int pid = wired ? 0x2015 : 0xFA60;
                 try
                 {
-                    // Ensure Set_VIDPID is synchronized before opening feature device
-                    bool wired;
-                    lock (_stateLock) { wired = _isWired; }
-                    if (wired)
+                    _setVidPid?.Invoke(0x1D57, pid);
+                    opened = _openFeature() != 0;
+                    if (!opened) return false;
+
+                    if (factoryReset)
                     {
-                        _setVidPid?.Invoke(0x1D57, 0x2015);
-                    }
-                    else
-                    {
-                        _setVidPid?.Invoke(0x1D57, 0xFA60);
+                        byte[] resetReport = { 0x0C, 0x0A, 0x01, 0xFE, 0x01, 0xFE, 0, 0, 0, 0 };
+                        if (!SendFeatureReport(resetReport)) return false;
+                        Thread.Sleep(500);
                     }
 
-                    if (_openFeature() == 0) return false;
-
-                    byte[] sensorReport = BuildSensorReport(settings);
-                    IntPtr pSensor = Marshal.AllocHGlobal(sensorReport.Length);
-
-                    try
-                    {
-                        Marshal.Copy(sensorReport, 0, pSensor, sensorReport.Length);
-                        int resSensor = _setFeature(pSensor, sensorReport.Length);
-
-                        // Allow mouse MCU firmware sufficient time to commit settings (matches OEM Mouse.exe behavior)
-                        Thread.Sleep(300);
-
-                        byte[] pollReport = BuildPollingRateReport(settings.SensorPollingRate);
-                        IntPtr pPoll = Marshal.AllocHGlobal(pollReport.Length);
-                        int resPoll = 0;
-                        try
-                        {
-                            Marshal.Copy(pollReport, 0, pPoll, pollReport.Length);
-                            resPoll = _setFeature(pPoll, pollReport.Length);
-                            Thread.Sleep(150);
-                        }
-                        finally
-                        {
-                            Marshal.FreeHGlobal(pPoll);
-                        }
-
-                        return resSensor != 0 && resPoll != 0;
-                    }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(pSensor);
-                        try { _closeFeature(); } catch { }
-
-                        if (_hWnd != IntPtr.Zero)
-                        {
-                            int pid = wired ? 0x2015 : 0xFA60;
-                            WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)0x1D57, (IntPtr)pid);
-                        }
-                    }
+                    if (!SendFeatureReport(BuildSensorReport(snapshot))) return false;
+                    // The MCU needs time to commit each report before the next command.
+                    Thread.Sleep(300);
+                    if (!SendFeatureReport(BuildPollingRateReport(snapshot.SensorPollingRate))) return false;
+                    Thread.Sleep(factoryReset ? 200 : 150);
+                    return true;
                 }
                 catch
                 {
                     return false;
                 }
+                finally
+                {
+                    if (opened)
+                    {
+                        try { _closeFeature(); } catch { }
+                        if (!_disposed && _hWnd != IntPtr.Zero)
+                            WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)0x1D57, (IntPtr)pid);
+                    }
+                }
+            }
+        }
+
+        private bool SendFeatureReport(byte[] report)
+        {
+            IntPtr buffer = Marshal.AllocHGlobal(report.Length);
+            try
+            {
+                Marshal.Copy(report, 0, buffer, report.Length);
+                return _setFeature!(buffer, report.Length) != 0;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
             }
         }
 
@@ -968,22 +950,40 @@ namespace MouseControl.Native
 
         public void Dispose()
         {
-            _running = false;
-            try { _closeFeature?.Invoke(); } catch { }
-            if (_hWnd != IntPtr.Zero)
+            if (Thread.CurrentThread == _pumpThread)
             {
-                WinApi.PostMessage(_hWnd, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                ThreadPool.QueueUserWorkItem(_ => Dispose());
+                return;
             }
-            try
-            {
-                _pumpThread?.Join(400);
-            }
-            catch { }
 
-            if (_hDll != IntPtr.Zero)
+            lock (_disposeLock)
             {
-                WinApi.FreeLibrary(_hDll);
-                _hDll = IntPtr.Zero;
+                if (_disposed) return;
+                _disposed = true;
+
+                lock (_featureLock)
+                {
+                    _running = false;
+                    if (_hWnd != IntPtr.Zero)
+                        WinApi.PostMessage(_hWnd, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                }
+
+                _pumpThread?.Join();
+
+                lock (_featureLock)
+                {
+                    _setVidPid = null;
+                    _openMonitor = null;
+                    _closeMonitor = null;
+                    _openFeature = null;
+                    _closeFeature = null;
+                    _setFeature = null;
+                    if (_hDll != IntPtr.Zero)
+                    {
+                        WinApi.FreeLibrary(_hDll);
+                        _hDll = IntPtr.Zero;
+                    }
+                }
             }
         }
     }

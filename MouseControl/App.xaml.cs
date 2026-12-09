@@ -192,15 +192,16 @@ namespace MouseControl
 
             MouseDriver.BatteryUpdated += (percentage, isCharging, isConnected, isWired) =>
             {
-                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
 
                 try
                 {
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                        if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
 
                         TrayManager?.UpdateIcon(percentage, isCharging, isConnected, isWired);
+                        Log($"Battery {DateTime.Now:yyyy-MM-dd}: level={percentage}, connected={isConnected}, charging={isCharging}, wired={isWired}");
                         NotificationManager?.ProcessBatteryUpdate(percentage, isCharging, isConnected);
                         MainWindowInstance?.UpdateBatteryDisplay(percentage, isCharging, isConnected, isWired);
                     });

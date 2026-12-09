@@ -435,44 +435,6 @@ namespace MouseControl.Tests
             Assert.False(result);
         }
 
-        [Fact]
-        public void ProcessBatteryUpdate_ZeroPercent_DoesNotTriggerNotification()
-        {
-            var settings = new AppSettings
-            {
-                BatteryNotificationAlert = true,
-                BatteryWarningThreshold1 = 20,
-                BatteryWarningThreshold2 = 10
-            };
-            var notifier = new NotificationManager(settings);
-
-            // 0% indicates sleep mode or disconnection artifact, must not trigger low battery warning
-            notifier.ProcessBatteryUpdate(0, isCharging: false, isConnected: true);
-            notifier.ProcessBatteryUpdate(-1, isCharging: false, isConnected: true);
-            notifier.ProcessBatteryUpdate(101, isCharging: false, isConnected: true);
-        }
-
-        [Fact]
-        public void ProcessBatteryUpdate_SuddenDrop_RequiresConsecutiveReports()
-        {
-            var settings = new AppSettings
-            {
-                BatteryNotificationAlert = true,
-                BatteryWarningThreshold1 = 20,
-                BatteryWarningThreshold2 = 10
-            };
-            var notifier = new NotificationManager(settings);
-
-            // Initial healthy state
-            notifier.ProcessBatteryUpdate(100, isCharging: false, isConnected: true);
-
-            // Sudden drop (single report) is held for confirmation
-            notifier.ProcessBatteryUpdate(15, isCharging: false, isConnected: true);
-
-            // Second consecutive report confirms real discharge
-            notifier.ProcessBatteryUpdate(15, isCharging: false, isConnected: true);
-        }
-
         [Theory]
         [InlineData(1, 1)]
         [InlineData(2, 2)]
@@ -582,7 +544,7 @@ namespace MouseControl.Tests
             {
                 ClickerTriggerVk = targetVk
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             Assert.Equal(expected, clicker.IsTriggerKeyMatch(hookVk));
         }
@@ -618,7 +580,7 @@ namespace MouseControl.Tests
         public void AutoClicker_UpdateHookState_ResetsTriggerAndToggle()
         {
             var settings = new AppSettings();
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fTrigger = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -641,7 +603,7 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fLastDown = t.GetField("_lastPhysicalLmbDownTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -689,7 +651,7 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fSuppressed = t.GetField("_lmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -738,7 +700,7 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fSuppressed = t.GetField("_rmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -820,7 +782,7 @@ namespace MouseControl.Tests
                 ClickerMode = "Toggle",
                 ClickerTriggerVk = 0xC0 // ~ / Ё
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -860,7 +822,7 @@ namespace MouseControl.Tests
                 ClickerMode = "Toggle",
                 ClickerTriggerVk = 0xC0 // ~ / Ё
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -910,7 +872,7 @@ namespace MouseControl.Tests
                 ClickerMode = "Hold",
                 ClickerTriggerVk = 0xC0
             };
-            using var holdClicker = new AutoClicker(holdSettings);
+            using var holdClicker = new AutoClicker(holdSettings, () => { });
 
             var t = typeof(AutoClicker);
             var fPhysTrigger = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -942,7 +904,7 @@ namespace MouseControl.Tests
                 ClickerMode = "Toggle",
                 ClickerTriggerVk = 0xC0
             };
-            using var toggleClicker = new AutoClicker(toggleSettings);
+            using var toggleClicker = new AutoClicker(toggleSettings, () => { });
 
             // Scenario 4: Toggle armed, but LMB not pressed -> MUST NOT CLICK
             fToggle.SetValue(toggleClicker, true);
@@ -966,7 +928,7 @@ namespace MouseControl.Tests
                 ClickerMode = "Toggle",
                 ClickerTriggerVk = WinApi.VK_MBUTTON
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -1012,7 +974,7 @@ namespace MouseControl.Tests
             {
                 ClickerEnabled = true
             };
-            using var clicker = new AutoClicker(settings);
+            using var clicker = new AutoClicker(settings, () => { });
 
             var t = typeof(AutoClicker);
             var fPhysLmb = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;

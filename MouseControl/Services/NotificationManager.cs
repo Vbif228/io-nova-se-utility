@@ -2,6 +2,7 @@ using System;
 using System.Media;
 using System.Windows.Forms;
 using MouseControl.Models;
+using MouseControl.Native;
 
 namespace MouseControl.Services
 {
@@ -17,13 +18,21 @@ namespace MouseControl.Services
         private bool _warnedThreshold1 = false;
         private bool _warnedThreshold2 = false;
         private bool _warnedFullCharge = false;
-        private int _lastValidBattery = -1;
-        private int _consecutiveLowReports = 0;
-        private long _firstLowReportTick = 0;
+        private bool _warnedStale;
+        private readonly Action<string, string, ToolTipIcon> _showAlert;
+        private readonly Action _playSound;
 
         public NotificationManager(AppSettings settings)
+            : this(settings, null, () => SystemSounds.Exclamation.Play())
+        {
+        }
+
+        internal NotificationManager(AppSettings settings, Action<string, string, ToolTipIcon>? showAlert,
+            Action playSound)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _showAlert = showAlert ?? ShowNotification;
+            _playSound = playSound;
         }
 
         public void SetNotifyIcon(NotifyIcon notifyIcon)
@@ -45,28 +54,39 @@ namespace MouseControl.Services
 
         public void ProcessBatteryUpdate(int percentage, bool isCharging, bool isConnected)
         {
-            // Defensive: percentage <= 0 is a sleep/disconnected glitch or invalid HID reading
-            if (!isConnected || percentage <= 0 || percentage > 100) return;
+            if (isConnected && percentage == MouseDriver.StaleBattery)
+            {
+                if (!_warnedStale)
+                {
+                    _warnedStale = true;
+                    TriggerBatteryAlert("Нет свежих данных о заряде", "Мышь давно не сообщала уровень заряда. Остаток заряда неизвестен.", ToolTipIcon.Warning);
+                }
+                return;
+            }
+            _warnedStale = false;
+            if (!isConnected)
+            {
+                _warnedFullCharge = false;
+                return;
+            }
 
             if (isCharging)
             {
                 // Reset low warnings when connected to cable
                 _warnedThreshold1 = false;
                 _warnedThreshold2 = false;
-                _consecutiveLowReports = 0;
-                _lastValidBattery = percentage;
 
-                if (percentage < 100)
+                if (percentage != 100)
                 {
                     _warnedFullCharge = false;
                 }
 
-                if (percentage >= 100 && !_warnedFullCharge)
+                if (percentage == 100 && !_warnedFullCharge)
                 {
                     _warnedFullCharge = true;
                     if (_settings.BatteryNotifyFullCharge)
                     {
-                        ShowNotification(
+                        _showAlert(
                             "Батарея полностью заряжена",
                             "Мышь заряжена на 100%. Можно отключить кабель зарядки.",
                             ToolTipIcon.Info
@@ -76,79 +96,58 @@ namespace MouseControl.Services
             }
             else
             {
-                // Discharging
-                _warnedFullCharge = false;
-
-                // Glitch filter: If previous reading was high/healthy (>30%) and drops abruptly to <= threshold,
-                // require consecutive reports and sustained duration before triggering balloon/sound alert to avoid single-packet glitches (e.g. 0x64 dropping to 0x04).
-                bool isSuddenDrop = (_lastValidBattery > 30 && percentage <= _settings.BatteryWarningThreshold1);
-                if (isSuddenDrop)
-                {
-                    _consecutiveLowReports++;
-                    if (_firstLowReportTick == 0)
-                    {
-                        _firstLowReportTick = Environment.TickCount64;
-                    }
-
-                    if (_consecutiveLowReports < 2 || (Environment.TickCount64 - _firstLowReportTick) < 1500)
-                    {
-                        return; // Await confirmation
-                    }
-                }
-                else
-                {
-                    _consecutiveLowReports = 0;
-                    _firstLowReportTick = 0;
-                }
-
-                _lastValidBattery = percentage;
-
-                // Threshold 2 (Critical, e.g. <= 10%)
-                if (percentage <= _settings.BatteryWarningThreshold2)
-                {
-                    if (!_warnedThreshold2)
-                    {
-                        _warnedThreshold2 = true;
-                        _warnedThreshold1 = true; // also mark threshold 1 as triggered
-
-                        TriggerLowBatteryAlert(
-                            "Критический разряд мышки!",
-                            $"Осталось всего {percentage}%! Мышь скоро отключится, срочно подключите кабель.",
-                            ToolTipIcon.Error
-                        );
-                    }
-                }
-                // Threshold 1 (Warning, e.g. <= 20%)
-                else if (percentage <= _settings.BatteryWarningThreshold1)
-                {
-                    if (!_warnedThreshold1)
-                    {
-                        _warnedThreshold1 = true;
-
-                        TriggerLowBatteryAlert(
-                            "Низкий заряд батареи мышки",
-                            $"Осталось {percentage}%. Рекомендуется подключить кабель для зарядки.",
-                            ToolTipIcon.Warning
-                        );
-                    }
-                }
-                else
-                {
-                    // Battery is healthy above thresholds
-                    _warnedThreshold1 = false;
-                    _warnedThreshold2 = false;
-                    _consecutiveLowReports = 0;
-                }
+                if (percentage < 0 || percentage > 100) return;
+                ProcessDischarge(percentage);
             }
         }
 
-        private void TriggerLowBatteryAlert(string title, string text, ToolTipIcon icon)
+        private void ProcessDischarge(int percentage)
+        {
+            _warnedFullCharge = false;
+            // Threshold 2 (Critical, e.g. <= 10%)
+            if (percentage <= _settings.BatteryWarningThreshold2)
+            {
+                if (!_warnedThreshold2)
+                {
+                    _warnedThreshold2 = true;
+                    _warnedThreshold1 = true; // also mark threshold 1 as triggered
+
+                    TriggerBatteryAlert(
+                        "Критический разряд мышки!",
+                        $"Осталось всего {percentage}%! Мышь скоро отключится, срочно подключите кабель.",
+                        ToolTipIcon.Error
+                    );
+                }
+            }
+            // Threshold 1 (Warning, e.g. <= 20%)
+            else if (percentage <= _settings.BatteryWarningThreshold1)
+            {
+                if (!_warnedThreshold1)
+                {
+                    _warnedThreshold1 = true;
+
+                    TriggerBatteryAlert(
+                        "Низкий заряд батареи мышки",
+                        $"Осталось {percentage}%. Рекомендуется подключить кабель для зарядки.",
+                        ToolTipIcon.Warning
+                    );
+                }
+            }
+            else
+            {
+                // Battery is healthy above thresholds
+                _warnedThreshold1 = false;
+                _warnedThreshold2 = false;
+            }
+        }
+
+        private void TriggerBatteryAlert(string title, string text, ToolTipIcon icon)
         {
             if (_settings.BatterySoundAlert)
             {
                 try
                 {
-                    SystemSounds.Exclamation.Play();
+                    _playSound();
                 }
                 catch
                 {
@@ -158,7 +157,7 @@ namespace MouseControl.Services
 
             if (_settings.BatteryNotificationAlert)
             {
-                ShowNotification(title, text, icon);
+                _showAlert(title, text, icon);
             }
         }
 

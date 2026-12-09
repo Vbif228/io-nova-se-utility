@@ -59,7 +59,7 @@
                                 Margin="10,0,0,0"
                                 Padding="8,2"
                                 VerticalAlignment="Center">
-                            <TextBlock Text="IO Nova SE • v1.1"
+                            <TextBlock Text="IO Nova SE • v1.1.5"
                                        FontSize="11" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Border>
@@ -1079,7 +1079,7 @@
                                            FontSize="14" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            Margin="0,0,0,8" />
-                                <TextBlock Text="Mouse Control v1.1 • IO by Red Square Nova SE (PAW3311)"
+                                <TextBlock Text="Mouse Control v1.1.5 • IO by Red Square Nova SE (PAW3311)"
                                            FontSize="13" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
                                 <TextBlock Text="Hardware ID: VID: 1D57 | PID: FA60. Настройки DPI и сенсора сохраняются в профиле мыши."

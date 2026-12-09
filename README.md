@@ -1,6 +1,6 @@
 # IO Nova SE Софт и Драйвер — Mouse Control (v1.1)
 
-[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](../../releases)
+[![Version](https://img.shields.io/badge/version-1.1.5-blue.svg)](../../releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-lightgrey.svg)]()
 [![Sensor](https://img.shields.io/badge/sensor-PixArt%20PAW3311-brightgreen.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -44,7 +44,7 @@
   - Быстрый сброс к заводским ступеням (400, 800, 1600, 3200, 6400, 12000 DPI) в один клик.
 
 - **Мониторинг батареи в реальном времени:**
-  - Точный процент заряда без задержек и подвисаний.
+  - Предупреждение по первому низкому показанию даже при резком разряде. Если подключённая мышь не сообщает свежий процент 30 минут, программа показывает, что заряд неизвестен, в том числе при работе по USB.
   - Динамический расчёт оставшегося времени автономной работы (при частоте опроса 1000 Гц).
   - Уведомления о разряде и звуковые сигналы для игр в полноэкранном режиме.
   - Оповещение о 100% зарядке (провод можно снять).
