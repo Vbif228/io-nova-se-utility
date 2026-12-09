@@ -2,7 +2,6 @@ using System;
 using System.Media;
 using System.Windows.Forms;
 using MouseControl.Models;
-using MouseControl.Native;
 
 namespace MouseControl.Services
 {
@@ -12,13 +11,15 @@ namespace MouseControl.Services
     /// </summary>
     public class NotificationManager
     {
+        private const int WarningHysteresis = 5;
+        private const int FullChargeRearmPercentage = 95;
+
         private readonly AppSettings _settings;
         private NotifyIcon? _notifyIcon;
 
         private bool _warnedThreshold1 = false;
         private bool _warnedThreshold2 = false;
         private bool _warnedFullCharge = false;
-        private bool _warnedStale;
         private readonly Action<string, string, ToolTipIcon> _showAlert;
         private readonly Action _playSound;
 
@@ -52,58 +53,37 @@ namespace MouseControl.Services
             }
         }
 
-        public void ProcessBatteryUpdate(int percentage, bool isCharging, bool isConnected)
+        public void ProcessBatteryUpdate(int percentage, bool isCharging, bool isConnected, bool isWired = false)
         {
-            if (isConnected && percentage == MouseDriver.StaleBattery)
-            {
-                if (!_warnedStale)
-                {
-                    _warnedStale = true;
-                    TriggerBatteryAlert("Нет свежих данных о заряде", "Мышь давно не сообщала уровень заряда. Остаток заряда неизвестен.", ToolTipIcon.Warning);
-                }
-                return;
-            }
-            _warnedStale = false;
-            if (!isConnected)
-            {
-                _warnedFullCharge = false;
-                return;
-            }
+            if (!isConnected || percentage < 0 || percentage > 100) return;
 
-            if (isCharging)
-            {
-                // Reset low warnings when connected to cable
+            if (percentage >= _settings.BatteryWarningThreshold1 + WarningHysteresis)
                 _warnedThreshold1 = false;
+            if (percentage >= _settings.BatteryWarningThreshold2 + WarningHysteresis)
                 _warnedThreshold2 = false;
 
-                if (percentage != 100)
-                {
-                    _warnedFullCharge = false;
-                }
-
-                if (percentage == 100 && !_warnedFullCharge)
+            if (isCharging || isWired)
+            {
+                if (percentage == 100 && !_warnedFullCharge &&
+                    _settings.BatteryNotificationAlert && _settings.BatteryNotifyFullCharge)
                 {
                     _warnedFullCharge = true;
-                    if (_settings.BatteryNotifyFullCharge)
-                    {
-                        _showAlert(
-                            "Батарея полностью заряжена",
-                            "Мышь заряжена на 100%. Можно отключить кабель зарядки.",
-                            ToolTipIcon.Info
-                        );
-                    }
+                    _showAlert(
+                        "Батарея полностью заряжена",
+                        "Мышь заряжена на 100%. Можно отключить кабель зарядки.",
+                        ToolTipIcon.Info
+                    );
                 }
             }
             else
             {
-                if (percentage < 0 || percentage > 100) return;
+                if (percentage < FullChargeRearmPercentage) _warnedFullCharge = false;
                 ProcessDischarge(percentage);
             }
         }
 
         private void ProcessDischarge(int percentage)
         {
-            _warnedFullCharge = false;
             // Threshold 2 (Critical, e.g. <= 10%)
             if (percentage <= _settings.BatteryWarningThreshold2)
             {
@@ -132,12 +112,6 @@ namespace MouseControl.Services
                         ToolTipIcon.Warning
                     );
                 }
-            }
-            else
-            {
-                // Battery is healthy above thresholds
-                _warnedThreshold1 = false;
-                _warnedThreshold2 = false;
             }
         }
 

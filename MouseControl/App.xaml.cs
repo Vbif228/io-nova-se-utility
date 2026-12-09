@@ -20,7 +20,7 @@ namespace MouseControl
         private static EventWaitHandle? _activateEvent;
         private Thread? _activateListenerThread;
         private readonly object _exitLock = new();
-        private bool _isExiting = false;
+        private volatile bool _isExiting = false;
 
         public bool IsExiting => _isExiting;
 
@@ -201,8 +201,7 @@ namespace MouseControl
                         if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
 
                         TrayManager?.UpdateIcon(percentage, isCharging, isConnected, isWired);
-                        Log($"Battery {DateTime.Now:yyyy-MM-dd}: level={percentage}, connected={isConnected}, charging={isCharging}, wired={isWired}");
-                        NotificationManager?.ProcessBatteryUpdate(percentage, isCharging, isConnected);
+                        NotificationManager?.ProcessBatteryUpdate(percentage, isCharging, isConnected, isWired);
                         MainWindowInstance?.UpdateBatteryDisplay(percentage, isCharging, isConnected, isWired);
                     });
                 }

@@ -488,25 +488,46 @@ namespace MouseControl.Tests
             Assert.Equal(3, receivedStage);
         }
 
-        [Fact]
-        public void NotificationManager_FullChargeReset_WhenDroppingBelow100()
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void NotificationManager_FullChargeRearmsOnlyAfterDischargingBelow95(bool charging, bool wired)
         {
-            var settings = new AppSettings
-            {
-                BatteryNotifyFullCharge = true,
-                BatteryWarningThreshold1 = 20,
-                BatteryWarningThreshold2 = 10
-            };
-            var notifier = new NotificationManager(settings);
+            int alerts = 0;
+            var notifier = new NotificationManager(new AppSettings(), (_, _, _) => alerts++, () => { });
+            notifier.ProcessBatteryUpdate(100, false, true);
+            Assert.Equal(0, alerts);
 
-            // First 100% full charge while charging
-            notifier.ProcessBatteryUpdate(100, isCharging: true, isConnected: true);
+            notifier.ProcessBatteryUpdate(100, charging, true, wired);
+            notifier.ProcessBatteryUpdate(99, charging, true, wired);
+            notifier.ProcessBatteryUpdate(100, charging, true, wired);
+            notifier.ProcessBatteryUpdate(94, charging, true, wired);
+            notifier.ProcessBatteryUpdate(100, charging, true, wired);
+            notifier.ProcessBatteryUpdate(-1, false, false);
+            notifier.ProcessBatteryUpdate(95, false, true);
+            notifier.ProcessBatteryUpdate(100, charging, true, wired);
+            Assert.Equal(1, alerts);
 
-            // Drops to 99% while still on cable: resets _warnedFullCharge
-            notifier.ProcessBatteryUpdate(99, isCharging: true, isConnected: true);
+            notifier.ProcessBatteryUpdate(94, false, true);
+            notifier.ProcessBatteryUpdate(100, charging, true, wired);
+            Assert.Equal(2, alerts);
+        }
 
-            // Hits 100% again: should process full charge again without throwing
-            notifier.ProcessBatteryUpdate(100, isCharging: true, isConnected: true);
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void NotificationManager_FullChargeRequiresBothNotificationSettings(bool balloons, bool fullCharge)
+        {
+            int alerts = 0;
+            int sounds = 0;
+            var settings = new AppSettings { BatteryNotificationAlert = balloons, BatteryNotifyFullCharge = fullCharge };
+            var notifier = new NotificationManager(settings, (_, _, _) => alerts++, () => sounds++);
+
+            notifier.ProcessBatteryUpdate(100, true, true);
+
+            Assert.Equal(balloons && fullCharge ? 1 : 0, alerts);
+            Assert.Equal(0, sounds);
         }
 
         [Fact]
@@ -742,24 +763,25 @@ namespace MouseControl.Tests
         }
 
         [Fact]
-        public void MouseDriver_WndProc_SleepPacket_UpdatesLastOnlineTick_PreventsReconnectionFlicker()
+        public void ReceiverScan_PreservesSleepAndDpiWakeDoesNotRestoreCharging()
         {
-            using var driver = new MouseDriver();
-            var t = typeof(MouseDriver);
-            var fLastOnline = t.GetField("_lastOnlineTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var fConnected = t.GetField("_isConnected", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            using var driver = new MouseDriver(() => 0, () => (false, true));
+            driver.RefreshHardwareState();
+            uint message = (uint)typeof(MouseDriver).GetField("_monitorMessage",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(driver)!;
+            driver.WndProc(IntPtr.Zero, message, (IntPtr)0x4047, (IntPtr)((50 << 8) | 2));
+            Assert.True(driver.IsCharging);
 
-            // Initially before any packets, _lastOnlineTick is 0
-            Assert.Equal(0L, (long)fLastOnline.GetValue(driver)!);
+            driver.WndProc(IntPtr.Zero, message, IntPtr.Zero, IntPtr.Zero);
+            driver.RefreshHardwareState();
+            Assert.False(driver.IsConnected);
+            Assert.False(driver.IsCharging);
+            Assert.Equal(-1, driver.CurrentBattery);
 
-            // Simulate wp == 0 (mouse turned off / sleep packet)
-            const uint WM_APP_DEVICE = 0x4000;
-            driver.WndProc(IntPtr.Zero, WM_APP_DEVICE, IntPtr.Zero, IntPtr.Zero);
-
-            // _lastOnlineTick should now be set (> 0) and _isConnected false
-            long tick = (long)fLastOnline.GetValue(driver)!;
-            Assert.True(tick > 0, "_lastOnlineTick must be updated on sleep/off packet");
-            Assert.False((bool)fConnected.GetValue(driver)!, "Mouse must be marked disconnected");
+            (int percent, bool charging, bool connected)? wake = null;
+            driver.BatteryUpdated += (p, c, online, _) => wake = (p, c, online);
+            driver.WndProc(IntPtr.Zero, message, (IntPtr)0x1047, (IntPtr)3);
+            Assert.Equal((-1, false, true), wake);
         }
 
         [Fact]

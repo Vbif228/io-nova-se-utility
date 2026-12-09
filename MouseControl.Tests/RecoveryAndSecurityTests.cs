@@ -13,18 +13,52 @@ namespace MouseControl.Tests
 {
     public class RecoveryAndSecurityTests
     {
-        private static void Report(MouseDriver driver, int percent) =>
-            driver.WndProc(IntPtr.Zero, 0x4000, new IntPtr(0x4047), new IntPtr(percent << 8));
+        private static void Report(MouseDriver driver, int percent, int status = 0)
+        {
+            uint message = (uint)typeof(MouseDriver).GetField("_monitorMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(driver)!;
+            driver.WndProc(IntPtr.Zero, message, new IntPtr(0x4047), new IntPtr((percent << 8) | status));
+        }
 
-        [Fact]
-        public void ChargingWithUnknownPercent_RearmsWarning()
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(9)]
+        public void ChargingBelowRecoveryThreshold_PreservesWarning(int chargingPercentage)
         {
             int warnings = 0;
             var manager = new NotificationManager(new AppSettings(), (_, _, _) => warnings++, () => { });
             manager.ProcessBatteryUpdate(8, false, true);
-            manager.ProcessBatteryUpdate(-1, true, true);
+            manager.ProcessBatteryUpdate(chargingPercentage, true, true);
+            manager.ProcessBatteryUpdate(8, false, true);
+            Assert.Equal(1, warnings);
+            manager.ProcessBatteryUpdate(25, false, true);
             manager.ProcessBatteryUpdate(8, false, true);
             Assert.Equal(2, warnings);
+        }
+
+        [Fact]
+        public void CriticalWarning_RearmsAtItsOwnRecoveryThreshold()
+        {
+            int warnings = 0;
+            var manager = new NotificationManager(new AppSettings(), (_, _, _) => warnings++, () => { });
+            manager.ProcessBatteryUpdate(8, false, true);
+            manager.ProcessBatteryUpdate(14, false, true);
+            manager.ProcessBatteryUpdate(8, false, true);
+            Assert.Equal(1, warnings);
+            manager.ProcessBatteryUpdate(15, false, true);
+            manager.ProcessBatteryUpdate(8, false, true);
+            Assert.Equal(2, warnings);
+        }
+
+        [Fact]
+        public void WiredDischarge_DoesNotAlertEvenWithoutChargingFlag()
+        {
+            int alerts = 0;
+            int sounds = 0;
+            var manager = new NotificationManager(new AppSettings(), (_, _, _) => alerts++, () => sounds++);
+            manager.ProcessBatteryUpdate(8, isCharging: false, isConnected: true, isWired: true);
+            Assert.Equal(0, sounds);
+            Assert.Equal(0, alerts);
         }
 
         [Fact]
@@ -46,10 +80,75 @@ namespace MouseControl.Tests
         {
             using var driver = new MouseDriver();
             var received = new List<int>();
-            driver.BatteryUpdated += (p, _, _, _) => { if (p == 85) Report(driver, 8); };
+            driver.BatteryUpdated += (p, _, _, _) => { if (p == 85) Report(driver, 65); };
             driver.BatteryUpdated += (p, _, _, _) => received.Add(p);
             Report(driver, 85);
-            Assert.Equal(new[] { 85, 8 }, received);
+            Assert.Equal(new[] { 85, 65 }, received);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SetupApiFailure_KeepsTransportAndTelemetry(bool throws)
+        {
+            bool fails = false;
+            bool present = true;
+            using var driver = new MouseDriver(() => 0, () =>
+            {
+                if (!fails) return (present, present);
+                if (throws) throw new IOException("SetupAPI failed");
+                return null;
+            });
+            driver.RefreshHardwareState();
+            Report(driver, 85);
+            fails = true;
+            driver.RefreshHardwareState();
+            Assert.True(driver.IsConnected);
+            Assert.True(driver.IsWired);
+            Assert.Equal(85, driver.CurrentBattery);
+
+            fails = false;
+            present = false;
+            driver.RefreshHardwareState();
+            Assert.False(driver.IsConnected);
+            Assert.False(driver.IsWired);
+            Assert.Equal(-1, driver.CurrentBattery);
+        }
+
+        [Fact]
+        public void DeviceChangeDuringScan_TriggersFollowUpScan()
+        {
+            const uint deviceChange = 0x0219;
+            using var started = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            int scans = 0;
+            using var driver = new MouseDriver(() => 0, () =>
+            {
+                if (Interlocked.Increment(ref scans) == 1)
+                {
+                    started.Set();
+                    release.Wait(5000);
+                    return (false, true);
+                }
+                return (true, true);
+            });
+            driver.WndProc(IntPtr.Zero, deviceChange, IntPtr.Zero, IntPtr.Zero);
+            Assert.True(started.Wait(5000));
+            driver.WndProc(IntPtr.Zero, deviceChange, IntPtr.Zero, IntPtr.Zero);
+            driver.WndProc(IntPtr.Zero, deviceChange, IntPtr.Zero, IntPtr.Zero);
+            release.Set();
+            Assert.True(SpinWait.SpinUntil(() => driver.IsWired, 5000));
+            Assert.Equal(2, Volatile.Read(ref scans));
+        }
+
+        [Fact]
+        public void AwakeClock_ReturnsUnbiasedInterruptTimeInMilliseconds()
+        {
+            Assert.True(WinApi.QueryUnbiasedInterruptTime(out ulong before));
+            long actual = MouseDriver.GetAwakeMilliseconds();
+            Assert.True(WinApi.QueryUnbiasedInterruptTime(out ulong after));
+            Assert.InRange(actual, (long)(before / TimeSpan.TicksPerMillisecond),
+                (long)(after / TimeSpan.TicksPerMillisecond));
         }
 
         [Theory]

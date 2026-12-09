@@ -230,7 +230,6 @@ namespace MouseControl.Services
 
             if (!isConnected || percentage < 0)
             {
-                // Disconnected / Sleeping: Dimmed subtle white-gray lines
                 bodyColor = Color.FromArgb(110, 210, 210, 210);
                 wheelColor = Color.FromArgb(110, 210, 210, 210);
             }
@@ -273,7 +272,7 @@ namespace MouseControl.Services
                 g.DrawLine(wheelPen, 16.0f, 7.5f, 16.0f, 13.0f);
             }
 
-            if (!isConnected || percentage < 0)
+            if (!isConnected)
             {
                 using var slashPen = new Pen(Color.FromArgb(140, 220, 220, 220), 1.5f);
                 slashPen.StartCap = LineCap.Round;

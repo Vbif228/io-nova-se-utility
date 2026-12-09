@@ -252,7 +252,7 @@
                                                    FontSize="12"
                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                         <TextBlock Grid.Column="1"
-                                                   Text="Опрос контроллера каждые 3 сек"
+                                                   Text="Мониторинг контроллера в реальном времени"
                                                    FontSize="12" HorizontalAlignment="Center"
                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                         <TextBlock Grid.Column="2"

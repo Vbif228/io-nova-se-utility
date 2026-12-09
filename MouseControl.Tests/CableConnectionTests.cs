@@ -12,8 +12,17 @@ namespace MouseControl.Tests
 {
     public class CableConnectionTests
     {
-        private static void Report(MouseDriver driver, int percentage, int status = 2, uint message = 0x4000) =>
-            driver.WndProc(IntPtr.Zero, message, new IntPtr(0x4047), new IntPtr((percentage << 8) | status));
+        private const uint DeviceChangeMessage = 0x0219;
+        private const uint ReopenMonitorMessage = 0x4002;
+
+        private static void Report(MouseDriver driver, int percentage, int status = 2, uint? message = null) =>
+            driver.WndProc(IntPtr.Zero, message ?? MonitorMessage(driver),
+                new IntPtr(0x4047), new IntPtr((percentage << 8) | status));
+
+        private static uint MonitorMessage(MouseDriver driver) => (uint)DriverField("_monitorMessage").GetValue(driver)!;
+        private static IntPtr MonitorWindow(MouseDriver driver) => (IntPtr)DriverField("_hWnd").GetValue(driver)!;
+        private static FieldInfo DriverField(string name) =>
+            typeof(MouseDriver).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         [Theory]
         [InlineData(true)]
@@ -36,7 +45,7 @@ namespace MouseControl.Tests
             using var driver = new MouseDriver(() => 0, () => (true, true));
             var alerts = new List<(string title, ToolTipIcon icon)>();
             var manager = new NotificationManager(new AppSettings(), (title, _, icon) => alerts.Add((title, icon)), () => { });
-            driver.BatteryUpdated += (p, c, online, _) => manager.ProcessBatteryUpdate(p, c, online);
+            driver.BatteryUpdated += manager.ProcessBatteryUpdate;
             driver.RefreshHardwareState();
             Report(driver, 0);
             Report(driver, 20);
@@ -53,7 +62,7 @@ namespace MouseControl.Tests
             using var driver = new MouseDriver(() => minutes * 60_000, () => (true, true));
             var alerts = new List<string>();
             var manager = new NotificationManager(new AppSettings(), (title, _, _) => alerts.Add(title), () => { });
-            driver.BatteryUpdated += (p, c, online, _) => manager.ProcessBatteryUpdate(p, c, online);
+            driver.BatteryUpdated += manager.ProcessBatteryUpdate;
             driver.RefreshHardwareState();
             Report(driver, 0);
             minutes = 30;
@@ -63,10 +72,10 @@ namespace MouseControl.Tests
             Assert.True(driver.IsWired);
             Assert.True(driver.IsConnected);
             Assert.True(driver.IsCharging);
-            Assert.Equal("Нет свежих данных о заряде", Assert.Single(alerts));
+            Assert.Empty(alerts);
             Report(driver, 100, 3);
             Assert.Equal(100, driver.CurrentBattery);
-            Assert.Equal(2, alerts.Count);
+            Assert.Equal("Батарея полностью заряжена", Assert.Single(alerts));
         }
 
         [Fact]
@@ -99,7 +108,7 @@ namespace MouseControl.Tests
             using var driver = new MouseDriver(() => 0, () => (false, true));
             int fullAlerts = 0;
             var manager = new NotificationManager(new AppSettings(), (_, _, _) => fullAlerts++, () => { });
-            driver.BatteryUpdated += (p, c, online, _) => manager.ProcessBatteryUpdate(p, c, online);
+            driver.BatteryUpdated += manager.ProcessBatteryUpdate;
             driver.RefreshHardwareState();
             Report(driver, 100, 3);
             Assert.False(driver.IsWired);
@@ -108,41 +117,228 @@ namespace MouseControl.Tests
         }
 
         [Fact]
-        public void OldMonitorPacket_IsIgnoredAfterCableSwitch()
+        public void ReceiverWithoutBatteryReports_StaysInWaitingState()
         {
-            var devices = (wired: false, wireless: true);
-            using var driver = new MouseDriver(() => 0, () => devices);
+            long now = 0;
+            using var driver = new MouseDriver(() => now, () => (false, true));
             driver.RefreshHardwareState();
-            Report(driver, 0, 0);
-            devices = (true, true);
-            driver.RefreshHardwareState();
-            var stub = new MonitorStub();
-            var field = typeof(MouseDriver).GetField("_hWnd", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            stub.Bind(driver);
-            field.SetValue(driver, new IntPtr(123));
-            try
-            {
-                driver.WndProc(IntPtr.Zero, 0x4002, new IntPtr(0x1D57), new IntPtr(0x2015));
-                Assert.NotEqual((uint)0x4000, stub.Message);
-                Report(driver, 0, 0, message: 0x4000);
-                Assert.Equal(-1, driver.CurrentBattery);
-                Report(driver, 100, 3, message: stub.Message);
-                Assert.Equal(100, driver.CurrentBattery);
-            }
-            finally { field.SetValue(driver, IntPtr.Zero); }
+            now += 60 * 60 * 1000;
+            driver.CheckBatteryFreshness();
+            Assert.True(driver.IsConnected);
+            Assert.Equal(-1, driver.CurrentBattery);
+
+            driver.WndProc(IntPtr.Zero, MonitorMessage(driver), (IntPtr)0x1047, (IntPtr)3);
+            now += 60 * 60 * 1000;
+            driver.CheckBatteryFreshness();
+            Assert.Equal(-1, driver.CurrentBattery);
+
+            Report(driver, 60, 0);
+            now += 30 * 60 * 1000;
+            driver.CheckBatteryFreshness();
+            Assert.Equal(MouseDriver.StaleBattery, driver.CurrentBattery);
         }
+
+        [Fact]
+        public void OldWirelessFullPacket_IsIgnoredBeforeMonitorReopensForCable()
+        {
+            bool usb = false;
+            using var driver = new MouseDriver(() => 0, () => (usb, true));
+            var alerts = new List<string>();
+            var manager = new NotificationManager(new AppSettings(), (title, _, _) => alerts.Add(title), () => { });
+            driver.BatteryUpdated += manager.ProcessBatteryUpdate;
+            driver.RefreshHardwareState();
+
+            var monitor = new MonitorStub();
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+            uint oldMessage = monitor.Message;
+            Report(driver, 85, 0);
+            int openCountWhenOldPacketArrives = 0;
+            int batteryAfterOldPacket = 0;
+            driver.BatteryUpdated += (p, _, _, wired) =>
+            {
+                if (!wired || p != -1) return;
+                openCountWhenOldPacketArrives = monitor.OpenCount;
+                Report(driver, 100, status: 0, message: oldMessage);
+                batteryAfterOldPacket = driver.CurrentBattery;
+            };
+
+            usb = true;
+            driver.RefreshHardwareState();
+            Assert.Equal(1, openCountWhenOldPacketArrives);
+            Assert.Equal(-1, batteryAfterOldPacket);
+            Assert.Empty(alerts);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 2, 5000));
+            Assert.NotEqual(oldMessage, monitor.Message);
+            Report(driver, 100, 0, monitor.Message);
+            Assert.Equal("Батарея полностью заряжена", Assert.Single(alerts));
+        }
+
+        [Theory]
+        [InlineData(WinApi.PBT_APMRESUMEAUTOMATIC)]
+        [InlineData(WinApi.PBT_APMRESUMESUSPEND)]
+        [InlineData(WinApi.PBT_APMRESUMECRITICAL)]
+        public void WindowsResume_RefreshesAgeAndReopensSameMonitor(int resumeEvent)
+        {
+            long now = 0;
+            using var driver = new MouseDriver(() => Interlocked.Read(ref now), () => (false, true));
+            driver.RefreshHardwareState();
+            var monitor = new MonitorStub();
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+            uint originalMessage = monitor.Message;
+
+            Report(driver, 65);
+            PowerEvent(driver, WinApi.PBT_APMSUSPEND);
+            Interlocked.Exchange(ref now, 8 * 60 * 60 * 1000);
+            driver.CheckBatteryFreshness();
+            Assert.Equal(65, driver.CurrentBattery);
+            PowerEvent(driver, resumeEvent);
+            driver.CheckBatteryFreshness();
+            Assert.Equal(65, driver.CurrentBattery);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 2, 5000));
+            Assert.Equal(0xFA60, monitor.Pid);
+            Assert.NotEqual(originalMessage, monitor.Message);
+            Report(driver, 100, status: 0, message: originalMessage);
+            Assert.Equal(65, driver.CurrentBattery);
+
+            Interlocked.Add(ref now, 30 * 60 * 1000);
+            driver.CheckBatteryFreshness();
+            Assert.Equal(MouseDriver.StaleBattery, driver.CurrentBattery);
+            PowerEvent(driver, WinApi.PBT_APMSUSPEND);
+            PowerEvent(driver, resumeEvent);
+            Assert.Equal(-1, driver.CurrentBattery);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 3, 5000));
+            Assert.Equal(0xFA60, monitor.Pid);
+        }
+
+        [Fact]
+        public void PairedWindowsResumeEvents_ReopenMonitorOnlyOnce()
+        {
+            long now = 10_000;
+            using var driver = new MouseDriver(() => Interlocked.Read(ref now), () => (false, true));
+            driver.RefreshHardwareState();
+            var monitor = new MonitorStub();
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+
+            PowerEvent(driver, WinApi.PBT_APMSUSPEND);
+            PowerEvent(driver, WinApi.PBT_APMRESUMEAUTOMATIC);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 2, 5000));
+
+            // Windows sends PBT_APMRESUMESUSPEND right after PBT_APMRESUMEAUTOMATIC on interactive wake.
+            Interlocked.Add(ref now, 50);
+            PowerEvent(driver, WinApi.PBT_APMRESUMESUSPEND);
+            Thread.Sleep(150);
+            Assert.Equal(2, monitor.OpenCount);
+        }
+
+        [Theory]
+        [InlineData(0u)]
+        [InlineData(DeviceChangeMessage)]
+        [InlineData(WinApi.WM_TIMER)]
+        public void FailedOpen_IsRetriedWithTheSameTransport(uint refreshMessage)
+        {
+            using var driver = new MouseDriver(() => 0, () => (true, true));
+            driver.RefreshHardwareState();
+            if (refreshMessage != 0) DriverField("_monitorRetryMs").SetValue(driver, 30_000);
+            var monitor = new MonitorStub { FailFirstOpen = true };
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+
+            if (refreshMessage != 0)
+            {
+                IntPtr timerId = refreshMessage == WinApi.WM_TIMER ? (IntPtr)1 : IntPtr.Zero;
+                Assert.True(WinApi.PostMessage(MonitorWindow(driver), refreshMessage, timerId, IntPtr.Zero));
+            }
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 2, 5000));
+            Assert.True(driver.IsWired);
+            Assert.Equal(0x2015, monitor.Pid);
+            Report(driver, 42, message: monitor.Message);
+            Assert.Equal(42, driver.CurrentBattery);
+        }
+
+        [Fact]
+        public void PeriodicCheck_RescansBeforeMarkingBatteryStale()
+        {
+            long now = 0;
+            int present = 1;
+            using var driver = new MouseDriver(() => Interlocked.Read(ref now), () => (false, Volatile.Read(ref present) == 1));
+            var stale = new List<int>();
+            driver.BatteryUpdated += (p, _, _, _) => { if (p == MouseDriver.StaleBattery) stale.Add(p); };
+            driver.RefreshHardwareState();
+            var monitor = new MonitorStub();
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+            Report(driver, 80, 0);
+            Volatile.Write(ref present, 0);
+            Interlocked.Exchange(ref now, 30 * 60 * 1000);
+
+            Assert.True(WinApi.PostMessage(MonitorWindow(driver), WinApi.WM_TIMER, (IntPtr)1, IntPtr.Zero));
+            Assert.True(SpinWait.SpinUntil(() => monitor.CloseCount == 1, 5000));
+            Assert.False(driver.IsConnected);
+            Assert.Equal(-1, driver.CurrentBattery);
+            Assert.Empty(stale);
+        }
+
+        [Fact]
+        public void MessagePumpExit_ResetsRunningAndClosesMonitor()
+        {
+            using var driver = new MouseDriver(() => 0, () => (false, true));
+            driver.RefreshHardwareState();
+            var monitor = new MonitorStub();
+            monitor.StartPump(driver);
+            Assert.True(SpinWait.SpinUntil(() => monitor.OpenCount == 1, 5000));
+
+            var thread = (Thread)DriverField("_pumpThread").GetValue(driver)!;
+            Assert.True(WinApi.PostMessage(MonitorWindow(driver), WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero));
+            Assert.True(thread.Join(5000));
+            Assert.False((bool)DriverField("_running").GetValue(driver)!);
+            Assert.Equal(1, monitor.CloseCount);
+        }
+
+        private static void PowerEvent(MouseDriver driver, int powerEvent) =>
+            driver.WndProc(IntPtr.Zero, WinApi.WM_POWERBROADCAST, (IntPtr)powerEvent, IntPtr.Zero);
 
         private sealed class MonitorStub
         {
-            public uint Message;
-            public void Bind(MouseDriver driver)
+            private int _opens;
+            private int _closes;
+            public int OpenCount => Volatile.Read(ref _opens);
+            public int CloseCount => Volatile.Read(ref _closes);
+            public bool FailFirstOpen { get; init; }
+            public uint Message { get; private set; }
+            public int Pid { get; private set; }
+
+            public void StartPump(MouseDriver driver)
             {
-                var field = typeof(MouseDriver).GetField("_openMonitor", BindingFlags.NonPublic | BindingFlags.Instance)!;
-                field.SetValue(driver, Delegate.CreateDelegate(field.FieldType, this, GetType().GetMethod(nameof(Open))!));
+                Bind(driver, "_openMonitor", nameof(Open));
+                Bind(driver, "_closeMonitor", nameof(Close));
+                Bind(driver, "_setVidPid", nameof(SetVidPid));
+                var worker = typeof(MouseDriver).GetMethod("MessagePumpWorker", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var thread = new Thread(() => worker.Invoke(driver, null)) { IsBackground = true };
+                DriverField("_running").SetValue(driver, true);
+                DriverField("_pumpThread").SetValue(driver, thread);
+                thread.Start();
             }
+
+            private void Bind(MouseDriver driver, string name, string method)
+            {
+                var field = DriverField(name);
+                field.SetValue(driver, Delegate.CreateDelegate(field.FieldType, this, GetType().GetMethod(method)!));
+            }
+
             public int Open(IntPtr window, uint deviceMessage, uint buttonMessage)
             {
                 Message = deviceMessage;
+                return Interlocked.Increment(ref _opens) == 1 && FailFirstOpen ? 0 : 1;
+            }
+
+            public int Close() => Interlocked.Increment(ref _closes);
+
+            public int SetVidPid(int vid, int pid)
+            {
+                Pid = pid;
                 return 1;
             }
         }
@@ -150,7 +346,7 @@ namespace MouseControl.Tests
         [Fact]
         public void OemMonitor_CanRestartRepeatedlyWithoutLosingItsWindow()
         {
-            using var driver = new MouseDriver(() => Environment.TickCount64, () => (false, false));
+            using var driver = new MouseDriver(() => Environment.TickCount64, () => (false, true));
             Assert.True(driver.Initialize());
             var flags = BindingFlags.NonPublic | BindingFlags.Instance;
             var module = (IntPtr)typeof(MouseDriver).GetField("_hDll", flags)!.GetValue(driver)!;
@@ -159,7 +355,7 @@ namespace MouseControl.Tests
             {
                 uint oldThread = FindMonitorThread(module);
                 var window = (IntPtr)typeof(MouseDriver).GetField("_hWnd", flags)!.GetValue(driver)!;
-                Assert.True(WinApi.PostMessage(window, 0x4002, new IntPtr(0x1D57), new IntPtr(0xFA60)));
+                Assert.True(WinApi.PostMessage(window, ReopenMonitorMessage, new IntPtr(0x1D57), new IntPtr(0xFA60)));
                 Assert.True(SpinWait.SpinUntil(() =>
                 {
                     uint thread = FindMonitorThread(module);

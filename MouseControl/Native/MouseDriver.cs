@@ -35,9 +35,12 @@ namespace MouseControl.Native
         private delegate int SetFeature_Delegate(IntPtr buffer, int length);
 
         private const uint WM_APP_DEVICE = 0x4000;
-        private const uint WM_APP_BUTTON = 0x4001;
         private const uint WM_APP_REOPEN_MONITOR = 0x4002;
+        private const uint WM_APP_CHECK_BATTERY = 0x4003;
         private const uint WM_DEVICECHANGE = 0x0219;
+        private const uint HardwareRefreshTimerId = 1;
+        private const int HardwareRefreshIntervalMs = 30_000;
+        private const int FirstMonitorRetryMs = 1_000;
         private uint _monitorMessage = WM_APP_DEVICE;
 
         private readonly object _stateLock = new();
@@ -56,26 +59,47 @@ namespace MouseControl.Native
         private volatile bool _running = false;
         private IntPtr _hWnd = IntPtr.Zero;
         private WinApi.WndProcDelegate? _wndProc;
+        private bool _monitorHealthy;
+        private bool _monitorOpenAttempted;
+        private Timer? _monitorRetryTimer;
+        private int _monitorRetryMs = FirstMonitorRetryMs;
 
         private int _currentBattery = -1;
         private bool _isCharging = false;
         private bool _isConnected = false;
         private bool _isWired = false;
-        private long _lastOnlineTick = 0;
+        private bool _isSystemSuspended;
+        private long _lastResumeTick = long.MinValue;
+        private const long ResumeDebounceMs = 5_000;
+        private bool _hasConfirmedActivity;
+        private int _lastConfirmedBattery = -1;
+        private bool _pendingLowBattery;
         internal const int StaleBattery = -2;
         private const long BatteryFreshnessMs = 30 * 60 * 1000;
         private readonly Func<long> _batteryClock;
-        private readonly Func<(bool hasWired, bool hasWireless)> _detectDevices;
+        private readonly Func<(bool hasWired, bool hasWireless)?> _detectDevices;
         private long _lastBatteryTick;
         private readonly Queue<(int percentage, bool charging, bool connected, bool wired)> _batteryUpdates = new();
         private bool _publishingBatteryUpdates;
 
-        public MouseDriver() : this(() => Environment.TickCount64) { }
+        public MouseDriver() : this(GetAwakeMilliseconds) { }
 
-        internal MouseDriver(Func<long> batteryClock, Func<(bool hasWired, bool hasWireless)>? detectDevices = null)
+        internal MouseDriver(Func<long> batteryClock, Func<(bool hasWired, bool hasWireless)?>? detectDevices = null)
         {
             _batteryClock = batteryClock ?? throw new ArgumentNullException(nameof(batteryClock));
             _detectDevices = detectDevices ?? DetectPnpDevices;
+        }
+
+        internal static long GetAwakeMilliseconds()
+        {
+            try
+            {
+                if (WinApi.QueryUnbiasedInterruptTime(out ulong ticks))
+                    return (long)(ticks / TimeSpan.TicksPerMillisecond);
+            }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+            return Environment.TickCount64;
         }
 
         private int _lastWiredState = -1;
@@ -215,98 +239,209 @@ namespace MouseControl.Native
             return true;
         }
 
-        public void RefreshHardwareState()
+        public void RefreshHardwareState() => RefreshHardwareState(checkBatteryFreshness: false);
+
+        private void RefreshHardwareState(bool checkBatteryFreshness)
         {
             lock (_featureLock)
             {
                 if (_disposed) return;
-                RefreshHardwareStateCore();
+                RefreshHardwareStateCore(checkBatteryFreshness);
             }
         }
 
-        private void RefreshHardwareStateCore()
+        private void RefreshHardwareStateCore(bool checkBatteryFreshness)
         {
-            var (hasWired, hasWireless) = _detectDevices();
-            int currentWireState = hasWired ? 1 : (hasWireless ? 0 : -1);
-
-            bool connected;
-
+            uint monitorMessage;
             lock (_stateLock)
             {
-                // A scan detects USB changes. It cannot refresh the battery reading.
-                if (_lastWiredState == currentWireState && _lastReportedBattery != -999)
-                    return;
-                _lastBatteryTick = _batteryClock();
-                _currentBattery = -1;
-                if (hasWired)
-                {
-                    _isWired = true;
-                    _isCharging = true;
-                    connected = true;
-                    _lastOnlineTick = Environment.TickCount64;
+                if (_isSystemSuspended) return;
+                monitorMessage = _monitorMessage;
+            }
 
-                }
-                else if (hasWireless)
-                {
-                    _isWired = false;
-                    _isCharging = false;
+            (bool hasWired, bool hasWireless)? devices;
+            try { devices = _detectDevices(); }
+            catch { devices = null; }
 
-                    // USB Dongle is present. Real sleep or power switch off is explicitly reported via wp == 0 in WndProc.
-                    if (_lastOnlineTick == 0)
+            bool transportChanged = false;
+            bool needsReopen;
+            lock (_stateLock)
+            {
+                if (_isSystemSuspended || _disposed || monitorMessage != _monitorMessage) return;
+
+                if (devices is { } detected)
+                {
+                    int wireState = detected.hasWired ? 1 : detected.hasWireless ? 0 : -1;
+                    transportChanged = _lastWiredState != wireState || _lastReportedBattery == -999;
+                    if (transportChanged)
                     {
-                        connected = true;
+                        // The old HID window can still deliver messages until the pump closes it.
+                        InvalidateMonitorLocked();
+                        _lastWiredState = wireState;
+                        ResetBatterySessionLocked();
+                        _isWired = detected.hasWired;
+                        _isCharging = _isWired;
+                        _isConnected = detected.hasWired || detected.hasWireless;
+                        QueueBatteryUpdateLocked();
+                    }
+                }
+                needsReopen = !_monitorHealthy;
+            }
+
+            if (transportChanged) _monitorRetryMs = FirstMonitorRetryMs;
+            PublishBatteryUpdates();
+            if (_hWnd != IntPtr.Zero)
+            {
+                if (checkBatteryFreshness || needsReopen)
+                {
+                    uint message = checkBatteryFreshness ? WM_APP_CHECK_BATTERY : WM_APP_REOPEN_MONITOR;
+                    if (!WinApi.PostMessage(_hWnd, message, IntPtr.Zero, IntPtr.Zero))
+                        ScheduleMonitorRetry();
+                }
+            }
+            else
+            {
+                if (transportChanged && _lastWiredState >= 0)
+                {
+                    try { _setVidPid?.Invoke(0x1D57, _lastWiredState == 1 ? 0x2015 : 0xFA60); }
+                    catch { }
+                }
+                if (checkBatteryFreshness) CheckBatteryFreshness();
+            }
+        }
+
+        private void InvalidateMonitorLocked()
+        {
+            _monitorHealthy = false;
+            _monitorMessage = _monitorMessage >= 0x7FFC ? WM_APP_DEVICE : _monitorMessage + 4;
+        }
+
+        private void ResetBatterySessionLocked()
+        {
+            _hasConfirmedActivity = false;
+            _lastConfirmedBattery = -1;
+            _pendingLowBattery = false;
+            _currentBattery = -1;
+        }
+
+        private void UpdateDeviceMonitor(bool forceReopen = false)
+        {
+            lock (_featureLock)
+            {
+                if (_disposed || _hWnd == IntPtr.Zero) return;
+
+                int wireState;
+                uint monitorMessage;
+                lock (_stateLock)
+                {
+                    if (_isSystemSuspended || (_monitorHealthy && !forceReopen)) return;
+                    InvalidateMonitorLocked();
+                    wireState = _lastWiredState;
+                    monitorMessage = _monitorMessage;
+                }
+
+                bool healthy = false;
+                try
+                {
+                    if (_monitorOpenAttempted)
+                    {
+                        CloseMonitor();
+                        _monitorOpenAttempted = false;
+                    }
+
+                    if (wireState < 0)
+                    {
+                        healthy = true;
                     }
                     else
                     {
-                        connected = _isConnected;
+                        _setVidPid?.Invoke(0x1D57, wireState == 1 ? 0x2015 : 0xFA60);
+                        _monitorOpenAttempted = true;
+                        // The button message stays disabled so the monitor never hooks mouse input.
+                        healthy = (_openMonitor?.Invoke(_hWnd, monitorMessage, 0) ?? 0) != 0;
                     }
+                }
+                catch { }
 
+                lock (_stateLock)
+                {
+                    if (monitorMessage != _monitorMessage || _isSystemSuspended) return;
+                    _monitorHealthy = healthy;
+                }
+
+                if (healthy)
+                {
+                    _monitorRetryTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                    _monitorRetryMs = FirstMonitorRetryMs;
                 }
                 else
                 {
-                    _isWired = false;
-                    _isCharging = false;
-                    connected = false;
-                    _currentBattery = -1;
+                    ScheduleMonitorRetry();
+                }
+            }
+        }
+
+        private void ScheduleMonitorRetry()
+        {
+            if (!_running || _disposed) return;
+
+            _monitorRetryTimer ??= new Timer(_ =>
+            {
+                if (_running && !_disposed) TriggerAsyncHardwareRefresh();
+            });
+            _monitorRetryTimer.Change(_monitorRetryMs, Timeout.Infinite);
+            _monitorRetryMs = Math.Min(_monitorRetryMs * 2, HardwareRefreshIntervalMs);
+        }
+
+        private void HandlePowerBroadcast(int powerEvent)
+        {
+            if (powerEvent == WinApi.PBT_APMSUSPEND)
+            {
+                lock (_stateLock)
+                {
+                    _isSystemSuspended = true;
+                    _pendingLowBattery = false;
+                }
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                long now = _batteryClock();
+                bool wasSuspended = _isSystemSuspended;
+                _isSystemSuspended = false;
+                if (!wasSuspended && _lastResumeTick != long.MinValue &&
+                    now >= _lastResumeTick && now - _lastResumeTick < ResumeDebounceMs)
+                {
+                    return;
                 }
 
-                _isConnected = connected;
-                _lastWiredState = currentWireState;
-                QueueBatteryUpdateLocked();
+                _lastResumeTick = now;
+                _lastBatteryTick = now;
+                InvalidateMonitorLocked();
+                if (_currentBattery == StaleBattery)
+                {
+                    _currentBattery = -1;
+                    QueueBatteryUpdateLocked();
+                }
             }
 
             PublishBatteryUpdates();
-            if (hasWired || hasWireless)
-            {
-                int vid = 0x1D57;
-                int pid = hasWired ? 0x2015 : 0xFA60;
-
-                if (_hWnd != IntPtr.Zero)
-                {
-                    WinApi.PostMessage(_hWnd, WM_APP_REOPEN_MONITOR, (IntPtr)vid, (IntPtr)pid);
-                }
-                else
-                {
-                    lock (_featureLock)
-                    {
-                        try
-                        {
-                            _setVidPid?.Invoke(vid, pid);
-                        }
-                        catch { }
-                    }
-                }
-            }
+            if (_hWnd != IntPtr.Zero) TriggerAsyncHardwareRefresh();
+            else RefreshHardwareState();
         }
 
         private void MessagePumpWorker()
         {
             string className = "MouseControl_DevMonitor_" + Guid.NewGuid().ToString("N");
-            IntPtr hInstance = WinApi.GetModuleHandle(null);
+            IntPtr hInstance = IntPtr.Zero;
             bool classRegistered = false;
+            UIntPtr timerId = UIntPtr.Zero;
+            Timer? refreshTimer = null;
 
             try
             {
+                hInstance = WinApi.GetModuleHandle(null);
                 _wndProc = WndProc;
 
                 var wcx = new WinApi.WNDCLASSEX
@@ -317,34 +452,29 @@ namespace MouseControl.Native
                     lpszClassName = className
                 };
 
-                if (WinApi.RegisterClassEx(ref wcx) != 0)
-                {
-                    classRegistered = true;
-                }
-
-                _hWnd = WinApi.CreateWindowEx(0, className, "MouseMonitor", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
+                if (WinApi.RegisterClassEx(ref wcx) == 0) return;
+                classRegistered = true;
 
                 lock (_featureLock)
                 {
-                    if (!_disposed && _hWnd != IntPtr.Zero && _openMonitor != null)
-                    {
-                        // Pass 0 for btnMsg: We only monitor device/battery/DPI status via WM_APP_DEVICE.
-                        // We explicitly DO NOT monitor mouse buttons to prevent any input latency or hook overhead.
-                        _openMonitor(_hWnd, _monitorMessage, 0);
-                        WinApi.SetTimer(_hWnd, (UIntPtr)1, 30000, IntPtr.Zero); // 30-second periodic connection check
-                    }
+                    if (_disposed) return;
+                    _hWnd = WinApi.CreateWindowEx(0, className, "MouseMonitor", 0, 0, 0, 0, 0,
+                        IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
                 }
+                if (_hWnd == IntPtr.Zero) return;
 
-                // Zero-polling GetMessage loop: blocks with 0% CPU until WM_APP_DEVICE or WM_TIMER arrives.
+                timerId = WinApi.SetTimer(_hWnd, (UIntPtr)HardwareRefreshTimerId, HardwareRefreshIntervalMs, IntPtr.Zero);
+                if (timerId == UIntPtr.Zero)
+                {
+                    refreshTimer = new Timer(_ =>
+                    {
+                        if (_running) TriggerAsyncHardwareRefresh(checkBatteryFreshness: true);
+                    }, null, HardwareRefreshIntervalMs, HardwareRefreshIntervalMs);
+                }
+                UpdateDeviceMonitor();
+
                 while (_running && WinApi.GetMessage(out WinApi.MSG msg, IntPtr.Zero, 0, 0) > 0)
                 {
-                    if (msg.message == WinApi.WM_TIMER)
-                    {
-                        CheckBatteryFreshness();
-                        TriggerAsyncHardwareRefresh();
-                        continue;
-                    }
-
                     WinApi.TranslateMessage(ref msg);
                     WinApi.DispatchMessage(ref msg);
                 }
@@ -352,47 +482,72 @@ namespace MouseControl.Native
             catch { }
             finally
             {
-                if (_hWnd != IntPtr.Zero)
+                try
                 {
-                    WinApi.KillTimer(_hWnd, (UIntPtr)1);
-                }
+                    refreshTimer?.Dispose();
+                    lock (_featureLock)
+                    {
+                        _monitorRetryTimer?.Dispose();
+                        _monitorRetryTimer = null;
+                        lock (_stateLock) InvalidateMonitorLocked();
+                        try
+                        {
+                            if (_monitorOpenAttempted) CloseMonitor();
+                        }
+                        catch { }
+                        _monitorOpenAttempted = false;
 
-                lock (_featureLock)
-                {
-                    try { CloseMonitor(); } catch { }
+                        if (_hWnd != IntPtr.Zero)
+                        {
+                            if (timerId != UIntPtr.Zero) WinApi.KillTimer(_hWnd, timerId);
+                            WinApi.DestroyWindow(_hWnd);
+                            _hWnd = IntPtr.Zero;
+                        }
+                    }
+                    if (classRegistered) WinApi.UnregisterClass(className, hInstance);
                 }
-
-                if (_hWnd != IntPtr.Zero)
+                finally
                 {
-                    WinApi.DestroyWindow(_hWnd);
-                    _hWnd = IntPtr.Zero;
-                }
-
-                if (classRegistered)
-                {
-                    WinApi.UnregisterClass(className, hInstance);
+                    _running = false;
                 }
             }
         }
 
-        private int _refreshInProgress = 0;
+        private readonly object _refreshLock = new();
+        private bool _refreshInProgress;
+        private bool _refreshPending;
+        private bool _refreshNeedsFreshnessCheck;
 
-        private void TriggerAsyncHardwareRefresh()
+        private void TriggerAsyncHardwareRefresh(bool checkBatteryFreshness = false)
         {
-            if (Interlocked.CompareExchange(ref _refreshInProgress, 1, 0) == 0)
+            lock (_refreshLock)
             {
-                ThreadPool.QueueUserWorkItem(_ =>
-                {
-                    try
-                    {
-                        RefreshHardwareState();
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(ref _refreshInProgress, 0);
-                    }
-                });
+                if (_disposed) return;
+                _refreshPending = true;
+                _refreshNeedsFreshnessCheck |= checkBatteryFreshness;
+                if (_refreshInProgress) return;
+                _refreshInProgress = true;
             }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                while (true)
+                {
+                    bool checkFreshness;
+                    lock (_refreshLock)
+                    {
+                        if (!_refreshPending || _disposed)
+                        {
+                            _refreshInProgress = false;
+                            return;
+                        }
+                        _refreshPending = false;
+                        checkFreshness = _refreshNeedsFreshnessCheck;
+                        _refreshNeedsFreshnessCheck = false;
+                    }
+                    RefreshHardwareState(checkFreshness);
+                }
+            });
         }
 
         private void CloseMonitor()
@@ -440,38 +595,53 @@ namespace MouseControl.Native
 
         internal IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
         {
-            if (msg == WM_APP_REOPEN_MONITOR)
+            if (_disposed) return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
+
+            if (msg == WM_APP_REOPEN_MONITOR || msg == WM_APP_CHECK_BATTERY)
             {
-                lock (_featureLock)
-                {
-                    if (_disposed) return IntPtr.Zero;
-                    try
-                    {
-                        _monitorMessage = _monitorMessage >= 0x7FFC ? WM_APP_DEVICE : _monitorMessage + 4;
-                        CloseMonitor();
-                        int vid = wParam.ToInt32();
-                        int pid = lParam.ToInt32();
-                        if (vid != 0 && pid != 0)
-                        {
-                            _setVidPid?.Invoke(vid, pid);
-                        }
-                        if (_hWnd != IntPtr.Zero)
-                        {
-                            // A previous monitor may still have messages queued after it closes.
-                            _openMonitor?.Invoke(_hWnd, _monitorMessage, 0);
-                        }
-                    }
-                    catch { }
-                }
+                UpdateDeviceMonitor(forceReopen: msg == WM_APP_REOPEN_MONITOR && wParam != IntPtr.Zero);
+                if (msg == WM_APP_CHECK_BATTERY) CheckBatteryFreshness();
                 return IntPtr.Zero;
             }
 
-            if (msg == _monitorMessage)
+            if (msg == WinApi.WM_POWERBROADCAST)
             {
-                if (_disposed) return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
-                long wp = wParam.ToInt64();
-                long lp = lParam.ToInt64();
+                int powerEvent = wParam.ToInt32();
+                if (powerEvent == WinApi.PBT_APMSUSPEND ||
+                    powerEvent == WinApi.PBT_APMRESUMECRITICAL ||
+                    powerEvent == WinApi.PBT_APMRESUMEAUTOMATIC ||
+                    powerEvent == WinApi.PBT_APMRESUMESUSPEND)
+                {
+                    HandlePowerBroadcast(powerEvent);
+                    return (IntPtr)1;
+                }
+            }
+            else if (msg == WM_DEVICECHANGE)
+            {
+                TriggerAsyncHardwareRefresh();
+            }
+            else if (msg == WinApi.WM_TIMER && wParam == (IntPtr)HardwareRefreshTimerId)
+            {
+                TriggerAsyncHardwareRefresh(checkBatteryFreshness: true);
+                return IntPtr.Zero;
+            }
+            else if (msg >= WM_APP_DEVICE && msg <= 0x7FFC && (msg - WM_APP_DEVICE) % 4 == 0)
+            {
+                ProcessMonitorMessage(msg, wParam.ToInt64(), lParam.ToInt64());
+                return IntPtr.Zero;
+            }
 
+            return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
+        }
+
+        private void ProcessMonitorMessage(uint message, long wp, long lp)
+        {
+            int stage = 0;
+            lock (_stateLock)
+            {
+                if (_disposed || _isSystemSuspended || message != _monitorMessage) return;
+
+                // Report ID 3 starts with 0x47. A zero wParam signals wireless sleep or power-off.
                 byte header = (byte)(wp & 0xFF);
                 byte packetType = (byte)((wp >> 8) & 0xFF);
                 byte dataLow = (byte)(lp & 0xFF);
@@ -479,91 +649,65 @@ namespace MouseControl.Native
 
                 if (wp == 0)
                 {
-                    // Mouse turned OFF or entered sleep mode
-                    _lastOnlineTick = Environment.TickCount64;
-                    lock (_stateLock)
-                    {
-                        bool connected = _isWired;
-                        _isConnected = connected;
-                        if (!connected)
-                        {
-                            _currentBattery = -1;
-                        }
-
-                        QueueBatteryUpdateLocked();
-                    }
-                    PublishBatteryUpdates();
-                    return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
+                    if (_isWired) return;
+                    _isConnected = false;
+                    _isCharging = false;
+                    ResetBatterySessionLocked();
                 }
-
-                // Any report with valid protocol (header 0x47 'G') indicates device is active and communicating
-                if (header == 0x47)
+                else if (header == 0x47)
                 {
                     if (packetType == 0x40 && dataHigh > 100)
-                        return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
-                    _lastOnlineTick = Environment.TickCount64;
-
-                    lock (_stateLock)
                     {
-                        _isConnected = true;
-                        if (!_lastReportedConnected && packetType != 0x40)
-                        {
-                            _lastBatteryTick = _batteryClock();
-                            QueueBatteryUpdateLocked();
-                        }
+                        _pendingLowBattery = false;
+                        return;
                     }
 
-                    PublishBatteryUpdates();
+                    _hasConfirmedActivity = true;
+                    _isConnected = true;
 
-                    // Report ID 3 protocol (header 0x47 'G'):
-                    // packetType 0x10: Hardware DPI stage switch (dataLow: active stage 1-6)
-                    if (packetType == 0x10)
-                    {
-                        int stage = dataLow;
-                        if (stage >= 1 && stage <= 6)
-                        {
-                            RaiseDpiStageChanged(stage);
-                        }
-                        return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
-                    }
-
-                    // packetType 0x20: Profile switch, 0x50: Sleep mode, 0x60: Polling rate, 0x70, 0x80
-                    if (packetType == 0x20 || packetType == 0x50 || packetType == 0x60 || packetType == 0x70 || packetType == 0x80)
-                    {
-                        return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
-                    }
-
-                    // packetType 0x40: Dedicated battery & charging status
                     if (packetType == 0x40)
                     {
-                        byte status = dataLow;
                         int battery = dataHigh;
+                        bool charging = _isWired || dataLow == 2 || dataLow == 3;
+                        bool suddenDrop = !charging && _lastConfirmedBattery >= 40 &&
+                            battery <= 25 && _lastConfirmedBattery - battery >= 25;
 
-                        lock (_stateLock)
+                        if (suddenDrop && !_pendingLowBattery)
                         {
-                            _lastBatteryTick = _batteryClock();
-                            _currentBattery = battery;
-                            _isCharging = status == 2 || status == 3 || _isWired;
-                            _isConnected = true;
-                            QueueBatteryUpdateLocked();
+                            _pendingLowBattery = true;
+                            return;
                         }
-                        PublishBatteryUpdates();
+
+                        _pendingLowBattery = false;
+                        _lastBatteryTick = _batteryClock();
+                        _lastConfirmedBattery = battery;
+                        _currentBattery = battery;
+                        _isCharging = charging;
+                    }
+                    else if (packetType == 0x10)
+                    {
+                        stage = dataLow;
                     }
                 }
-            }
-            else if (msg == WM_DEVICECHANGE)
-            {
-                TriggerAsyncHardwareRefresh();
+                else
+                {
+                    return;
+                }
+
+                if (wp == 0 || packetType == 0x40 || !_lastReportedConnected)
+                    QueueBatteryUpdateLocked();
             }
 
-            return WinApi.DefWindowProc(hWnd, msg, wParam, lParam);
+            PublishBatteryUpdates();
+            if (stage >= 1 && stage <= 6) RaiseDpiStageChanged(stage);
         }
 
         internal void CheckBatteryFreshness()
         {
             lock (_stateLock)
             {
-                if (_disposed || !_isConnected || _currentBattery == StaleBattery ||
+                if (_disposed || _isSystemSuspended || !_isConnected || !_hasConfirmedActivity ||
+                    _lastConfirmedBattery < 0 || _currentBattery == StaleBattery ||
                     _batteryClock() - _lastBatteryTick < BatteryFreshnessMs) return;
 
                 _currentBattery = StaleBattery;
@@ -668,63 +812,58 @@ namespace MouseControl.Native
             public IntPtr reserved;
         }
 
-        private static (bool hasWired, bool hasWireless) DetectPnpDevices()
+        private static (bool hasWired, bool hasWireless)? DetectPnpDevices()
         {
+            const int ErrorInsufficientBuffer = 122;
+            const int ErrorNoMoreItems = 259;
             bool wired = false;
             bool wireless = false;
-            IntPtr hDevInfo = IntPtr.Zero;
+
+            HidD_GetHidGuid(out Guid hidGuid);
+            IntPtr hDevInfo = SetupDiGetClassDevsW(ref hidGuid, null, IntPtr.Zero, 0x12); // DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
+            if (hDevInfo == IntPtr.Zero || hDevInfo == WinApi.INVALID_HANDLE_VALUE)
+                return null;
 
             try
             {
-                HidD_GetHidGuid(out Guid hidGuid);
-                hDevInfo = SetupDiGetClassDevsW(ref hidGuid, null, IntPtr.Zero, 0x12); // DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
-
-                if (hDevInfo == IntPtr.Zero || hDevInfo == WinApi.INVALID_HANDLE_VALUE)
-                    return (false, false);
-
-                var ifData = new SP_DEVICE_INTERFACE_DATA();
-                ifData.cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>();
-
-                uint idx = 0;
-                while (SetupDiEnumDeviceInterfaces(hDevInfo, IntPtr.Zero, ref hidGuid, idx, ref ifData))
+                var ifData = new SP_DEVICE_INTERFACE_DATA
                 {
-                    SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, IntPtr.Zero, 0, out uint requiredSize, IntPtr.Zero);
-                    if (requiredSize > 0)
-                    {
-                        IntPtr pDetail = Marshal.AllocHGlobal((int)requiredSize);
-                        try
-                        {
-                            // cbSize on x86 is 6, on x64 is 8 (Marshal.SizeOf structure)
-                            Marshal.WriteInt32(pDetail, IntPtr.Size == 8 ? 8 : 6);
-                            if (SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, pDetail, requiredSize, out _, IntPtr.Zero))
-                            {
-                                string path = Marshal.PtrToStringUni(new IntPtr(pDetail.ToInt64() + 4))?.ToLowerInvariant() ?? "";
-                                if (path.Contains("vid_1d57") && path.Contains("pid_2015"))
-                                    wired = true;
-                                else if (path.Contains("vid_1d57") && path.Contains("pid_fa60"))
-                                    wireless = true;
-                            }
-                        }
-                        finally
-                        {
-                            Marshal.FreeHGlobal(pDetail);
-                        }
-                    }
+                    cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>()
+                };
 
-                    idx++;
-                    if (wired && wireless) break;
+                for (uint index = 0; ; index++)
+                {
+                    if (!SetupDiEnumDeviceInterfaces(hDevInfo, IntPtr.Zero, ref hidGuid, index, ref ifData))
+                        return Marshal.GetLastWin32Error() == ErrorNoMoreItems ? (wired, wireless) : null;
+
+                    SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, IntPtr.Zero, 0, out uint requiredSize, IntPtr.Zero);
+                    if (requiredSize == 0 || Marshal.GetLastWin32Error() != ErrorInsufficientBuffer)
+                        return null;
+
+                    IntPtr pDetail = Marshal.AllocHGlobal(checked((int)requiredSize));
+                    try
+                    {
+                        // SP_DEVICE_INTERFACE_DETAIL_DATA_W has different header sizes on x86 and x64.
+                        Marshal.WriteInt32(pDetail, IntPtr.Size == 8 ? 8 : 6);
+                        if (!SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, pDetail, requiredSize, out _, IntPtr.Zero))
+                            return null;
+
+                        string path = Marshal.PtrToStringUni(IntPtr.Add(pDetail, 4)) ?? "";
+                        if (!path.Contains("vid_1d57", StringComparison.OrdinalIgnoreCase)) continue;
+                        wired |= path.Contains("pid_2015", StringComparison.OrdinalIgnoreCase);
+                        wireless |= path.Contains("pid_fa60", StringComparison.OrdinalIgnoreCase);
+                        if (wired && wireless) return (wired, wireless);
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(pDetail);
+                    }
                 }
             }
-            catch { }
             finally
             {
-                if (hDevInfo != IntPtr.Zero && hDevInfo != WinApi.INVALID_HANDLE_VALUE)
-                {
-                    SetupDiDestroyDeviceInfoList(hDevInfo);
-                }
+                SetupDiDestroyDeviceInfoList(hDevInfo);
             }
-
-            return (wired, wireless);
         }
 
         #endregion

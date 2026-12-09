@@ -131,6 +131,10 @@ namespace MouseControl.Native
 
         [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool QueryUnbiasedInterruptTime(out ulong unbiasedTime);
         #endregion
 
         #region Windowing & Message Loop
@@ -252,6 +256,11 @@ namespace MouseControl.Native
         public const uint PM_REMOVE = 0x0001;
         public const uint WM_QUIT = 0x0012;
         public const uint WM_TIMER = 0x0113;
+        public const uint WM_POWERBROADCAST = 0x0218;
+        public const int PBT_APMSUSPEND = 0x0004;
+        public const int PBT_APMRESUMECRITICAL = 0x0006;
+        public const int PBT_APMRESUMESUSPEND = 0x0007;
+        public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
         public const uint WM_USER = 0x0400;
         public const uint WM_APP = 0x8000;
         #endregion
