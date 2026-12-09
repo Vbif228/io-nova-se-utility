@@ -196,7 +196,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="v1.1.5"
+                                <TextBlock Text="v1.2.0"
                                            FontSize="11"
                                            Typography.NumeralAlignment="Tabular"
                                            Foreground="{DynamicResource TextMutedBrush}"
@@ -1054,7 +1054,7 @@
                                 </Border>
 
                                 <!-- Quiet About Footer -->
-                                <TextBlock Text="Mouse Control 1.1.5 · IO by Red Square Nova SE (PAW3311) · VID 1D57, PID FA60 / 2015"
+                                <TextBlock Text="Mouse Control 1.2.0 · IO by Red Square Nova SE (PAW3311) · VID 1D57, PID FA60 / 2015"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            Margin="2,12,0,0" />
