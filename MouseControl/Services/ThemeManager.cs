@@ -24,23 +24,23 @@ namespace MouseControl.Services
 
             if (isLight)
             {
-                // Ceramic White & Obsidian Ink (monochrome precision hardware utility)
-                SetBrush(app, "WindowBackgroundBrush", Color.FromRgb(0xF6, 0xF7, 0xF9));
-                SetBrush(app, "RailBackgroundBrush", Color.FromRgb(0xEF, 0xEF, 0xF3));
+                // Pure Neutral Architectural White & Graphite (strictly R=G=B neutrals, zero purple/beige cast)
+                SetBrush(app, "WindowBackgroundBrush", Color.FromRgb(0xFA, 0xFA, 0xFA));
+                SetBrush(app, "RailBackgroundBrush", Color.FromRgb(0xF3, 0xF3, 0xF3));
                 SetBrush(app, "CardBackgroundBrush", Color.FromRgb(0xFF, 0xFF, 0xFF));
-                SetBrush(app, "HeaderBackgroundBrush", Color.FromRgb(0xF1, 0xF3, 0xF7));
-                SetBrush(app, "CardBorderBrush", Color.FromRgb(0xE2, 0xE6, 0xEE));
-                SetBrush(app, "ControlBorderBrush", Color.FromRgb(0x82, 0x8D, 0x9F));
-                SetBrush(app, "CardHoverBrush", Color.FromRgb(0xE6, 0xE9, 0xF0));
-                SetBrush(app, "TrackBrush", Color.FromRgb(0xDC, 0xE1, 0xEA));
+                SetBrush(app, "HeaderBackgroundBrush", Color.FromRgb(0xF2, 0xF2, 0xF2));
+                SetBrush(app, "CardBorderBrush", Color.FromRgb(0xE5, 0xE5, 0xE5));
+                SetBrush(app, "ControlBorderBrush", Color.FromRgb(0x8A, 0x8A, 0x8A));
+                SetBrush(app, "CardHoverBrush", Color.FromRgb(0xEA, 0xEA, 0xEA));
+                SetBrush(app, "TrackBrush", Color.FromRgb(0xE0, 0xE0, 0xE0));
 
-                SetBrush(app, "TextPrimaryBrush", Color.FromRgb(0x12, 0x15, 0x1C));
-                SetBrush(app, "TextSecondaryBrush", Color.FromRgb(0x4B, 0x55, 0x65));
-                SetBrush(app, "TextMutedBrush", Color.FromRgb(0x52, 0x5B, 0x6C));
+                SetBrush(app, "TextPrimaryBrush", Color.FromRgb(0x11, 0x11, 0x11));
+                SetBrush(app, "TextSecondaryBrush", Color.FromRgb(0x52, 0x52, 0x52));
+                SetBrush(app, "TextMutedBrush", Color.FromRgb(0x61, 0x61, 0x61));
 
-                SetBrush(app, "AccentColorBrush", Color.FromRgb(0x14, 0x18, 0x21));
-                SetBrush(app, "AccentHoverBrush", Color.FromRgb(0x27, 0x2E, 0x3F));
-                SetBrush(app, "AccentHighlightBrush", Color.FromRgb(0x14, 0x18, 0x21));
+                SetBrush(app, "AccentColorBrush", Color.FromRgb(0x11, 0x11, 0x11));
+                SetBrush(app, "AccentHoverBrush", Color.FromRgb(0x2B, 0x2B, 0x2B));
+                SetBrush(app, "AccentHighlightBrush", Color.FromRgb(0x11, 0x11, 0x11));
                 SetBrush(app, "AccentTextBrush", Colors.White);
 
                 SetBrush(app, "StatusOkBrush", Color.FromRgb(0x15, 0x80, 0x3D));
