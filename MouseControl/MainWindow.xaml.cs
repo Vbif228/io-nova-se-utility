@@ -1,11 +1,11 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using MouseControl.Models;
 using MouseControl.Native;
 using MouseControl.Services;
@@ -14,9 +14,24 @@ namespace MouseControl
 {
     public partial class MainWindow : Window
     {
+        private static readonly Brush ClickerActiveBrush = CreateFrozenBrush(0xEF, 0x44, 0x44);
+
+        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
         private readonly AppSettings _settings;
         private readonly SensorSettingsEditor _sensorEditor;
+        private readonly DispatcherTimer _sliderSaveTimer;
         private bool _hasSensorEdits;
+        private bool _sensorPartiallyApplied;
+        private bool _isSyncingClickerUi;
+        private bool _isUpdatingThemeUi;
+        private bool _isUpdatingStartupUi;
+        private bool _batteryThresholdsChanged;
         private bool _isCapturingKey = false;
         private bool _isAdjustingThresh = false;
         private int _testClickCounter = 0;
@@ -50,8 +65,11 @@ namespace MouseControl
                 throw;
             }
 
-            _settings = ((App)Application.Current).Settings;
-            _sensorEditor = new SensorSettingsEditor(_settings);
+            var app = (App)Application.Current;
+            _settings = app.Settings;
+            _sensorEditor = app.SensorEditor;
+            _sliderSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _sliderSaveTimer.Tick += (_, _) => FlushPendingSettingsSave();
             _activeTabButton = TabBtnBattery;
 
             try
@@ -68,22 +86,11 @@ namespace MouseControl
             UpdateTabButtonsVisual();
             Log("UpdateTabButtonsVisual done");
 
-            var clicker = ((App)Application.Current).AutoClicker;
-            clicker.StateChanged += isClicking =>
+            var clicker = app.AutoClicker;
+            clicker.StateChanged += _ =>
             {
                 if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (isClicking)
-                    {
-                        TxtClickerStatus.Text = "АКТИВЕН (СПАМ КЛИКОВ)";
-                        TxtClickerStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
-                    }
-                    else
-                    {
-                        SyncClickerState();
-                    }
-                });
+                Dispatcher.BeginInvoke(SyncClickerState);
             };
 
             clicker.ClicksChanged += (totalL, totalR, sessL, sessR) =>
@@ -93,14 +100,14 @@ namespace MouseControl
             };
             UpdateClicksDisplay(clicker.TotalLmbClicks, clicker.TotalRmbClicks, clicker.SessionLmbClicks, clicker.SessionRmbClicks);
 
-            var driver = ((App)Application.Current).MouseDriver;
+            var driver = app.MouseDriver;
             UpdateBatteryDisplay(driver.CurrentBattery, driver.IsCharging, driver.IsConnected, driver.IsWired);
             if (!driver.IsConnected)
             {
                 driver.RefreshHardwareState();
             }
 
-            KeyDown += MainWindow_KeyDown;
+            PreviewKeyDown += MainWindow_PreviewKeyDown;
             PreviewMouseDown += MainWindow_PreviewMouseDown;
         }
 
@@ -133,6 +140,11 @@ namespace MouseControl
                 RadioModeHold.IsChecked = true;
 
             // Load Sensor & DPI Settings
+            var dpiTicks = new DoubleCollection();
+            for (int dpi = 100; dpi <= 12000; dpi += dpi < 10000 ? 50 : 100)
+                dpiTicks.Add(dpi);
+            dpiTicks.Freeze();
+            SliderDpi.Ticks = dpiTicks;
             _selectedDpiStage = _settings.SensorActiveDpiStage;
             UpdateDpiStagesDisplay();
 
@@ -142,7 +154,8 @@ namespace MouseControl
             SliderDebounce.Value = _settings.DebounceMs;
             TxtDebounceVal.Text = $"{_settings.DebounceMs} мс{(_settings.DebounceMs == 10 ? " (рекомендуется)" : "")}";
 
-            ChkStartup.IsChecked = StartupManager.IsStartupEnabled();
+            _settings.StartWithWindows = StartupManager.IsStartupEnabled();
+            ChkStartup.IsChecked = _settings.StartWithWindows;
             ChkMinimizeOnClose.IsChecked = _settings.MinimizeToTrayOnClose;
 
             if (_settings.Theme.Equals("Light", StringComparison.OrdinalIgnoreCase))
@@ -324,7 +337,7 @@ namespace MouseControl
                 IconBadgeCharging.Visibility = Visibility.Collapsed;
                 IconBadgeDot.Visibility = Visibility.Visible;
 
-                if (displayPercent > 25)
+                if (displayPercent > _settings.BatteryWarningThreshold1)
                 {
                     TxtBatteryStatusSmall.Text = "РАБОТАЕТ (2.4G)";
                     var greenBrush = (Brush)FindResource("AccentColorBrush");
@@ -332,7 +345,7 @@ namespace MouseControl
                     IconBadgeDot.Fill = greenBrush;
                     SetBatteryFill(displayPercent, greenBrush);
                 }
-                else if (displayPercent > 10)
+                else if (displayPercent > _settings.BatteryWarningThreshold2)
                 {
                     TxtBatteryStatusSmall.Text = "СРЕДНИЙ ЗАРЯД";
                     var amberBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
@@ -365,9 +378,52 @@ namespace MouseControl
 
         public void SyncClickerState()
         {
-            ChkClickerMaster.IsChecked = _settings.ClickerEnabled;
-            TxtClickerStatus.Text = _settings.ClickerEnabled ? "Готов к работе (зажмите клавишу + ЛКМ)" : "Отключен";
-            TxtClickerStatus.Foreground = (Brush)FindResource(_settings.ClickerEnabled ? "AccentColorBrush" : "TextMutedBrush");
+            _isSyncingClickerUi = true;
+            try { ChkClickerMaster.IsChecked = _settings.ClickerEnabled; }
+            finally { _isSyncingClickerUi = false; }
+
+            bool toggle = _settings.ClickerMode == "Toggle";
+            TxtClickerTriggerHelp.Text = toggle
+                ? "Нажмите триггер один раз и удерживайте ЛКМ. Esc выключает режим."
+                : "Удерживайте триггер и ЛКМ одновременно.";
+            TxtClickerTestHelp.Text = toggle
+                ? "Включите режим триггером и удерживайте ЛКМ на кнопке."
+                : "Удерживайте триггер и ЛКМ на кнопке.";
+
+            bool clicking = _settings.ClickerEnabled && ((App)Application.Current).AutoClicker.IsClicking;
+            TxtClickerStatus.Text = !_settings.ClickerEnabled ? "Отключён"
+                : clicking ? "Кликает"
+                : "Готов к работе";
+            TxtClickerStatus.Foreground = clicking
+                ? ClickerActiveBrush
+                : (Brush)FindResource(_settings.ClickerEnabled ? "AccentColorBrush" : "TextMutedBrush");
+        }
+
+        private void ScheduleSettingsSave()
+        {
+            _sliderSaveTimer.Stop();
+            _sliderSaveTimer.Start();
+        }
+
+        internal void StopPendingSettingsSave() => _sliderSaveTimer.Stop();
+
+        private void FlushPendingSettingsSave()
+        {
+            if (!_sliderSaveTimer.IsEnabled) return;
+            StopPendingSettingsSave();
+            _settings.Save();
+            if (_batteryThresholdsChanged)
+            {
+                _batteryThresholdsChanged = false;
+                var app = (App)Application.Current;
+                var driver = app.MouseDriver;
+                int percentage = driver.CurrentBattery;
+                bool charging = driver.IsCharging;
+                bool connected = driver.IsConnected;
+                bool wired = driver.IsWired;
+                UpdateBatteryDisplay(percentage, charging, connected, wired);
+                app.TrayManager.UpdateIcon(percentage, charging, connected, wired);
+            }
         }
 
         // Title Bar Dragging & Window Controls
@@ -393,6 +449,7 @@ namespace MouseControl
             if (_settings.MinimizeToTrayOnClose)
             {
                 e.Cancel = true;
+                FlushPendingSettingsSave();
                 Hide();
             }
             else
@@ -406,6 +463,7 @@ namespace MouseControl
         {
             if (_settings.MinimizeToTrayOnClose)
             {
+                FlushPendingSettingsSave();
                 Hide();
             }
             else
@@ -495,7 +553,8 @@ namespace MouseControl
                 }
             }
 
-            _settings.Save();
+            _batteryThresholdsChanged = true;
+            ScheduleSettingsSave();
         }
 
         private void SliderThresh2_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -521,7 +580,8 @@ namespace MouseControl
                 }
             }
 
-            _settings.Save();
+            _batteryThresholdsChanged = true;
+            ScheduleSettingsSave();
         }
 
         private void SliderCps_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -531,7 +591,7 @@ namespace MouseControl
             int interval = (int)(1000.0 / cps);
             TxtCpsVal.Text = $"{cps} CPS ({interval} мс)";
             _settings.ClickerCps = cps;
-            _settings.Save();
+            ScheduleSettingsSave();
         }
 
         private void SettingChanged(object sender, RoutedEventArgs e)
@@ -548,7 +608,7 @@ namespace MouseControl
 
         private void ChkClickerMaster_Changed(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _isSyncingClickerUi) return;
             _settings.ClickerEnabled = ChkClickerMaster.IsChecked == true;
             _settings.Save();
             ((App)Application.Current).AutoClicker?.UpdateHookState();
@@ -562,6 +622,7 @@ namespace MouseControl
             _settings.ClickerMode = RadioModeToggle.IsChecked == true ? "Toggle" : "Hold";
             _settings.Save();
             ((App)Application.Current).AutoClicker?.UpdateHookState();
+            SyncClickerState();
         }
 
         private void ChkDebounceMaster_Changed(object sender, RoutedEventArgs e)
@@ -578,7 +639,7 @@ namespace MouseControl
             int val = (int)SliderDebounce.Value;
             TxtDebounceVal.Text = $"{val} мс{(val == 10 ? " (рекомендуется)" : "")}";
             _settings.DebounceMs = val;
-            _settings.Save();
+            ScheduleSettingsSave();
         }
 
         private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)
@@ -590,9 +651,8 @@ namespace MouseControl
 
         private void RadioTheme_Checked(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded) return;
-            string newTheme = RadioThemeLight.IsChecked == true ? "Light" : "Dark";
-            SetTheme(newTheme);
+            if (!IsLoaded || _isUpdatingThemeUi) return;
+            SetTheme(sender == RadioThemeLight ? "Light" : "Dark");
         }
 
         private void SetTheme(string theme)
@@ -603,8 +663,13 @@ namespace MouseControl
 
             bool isLight = theme.Equals("Light", StringComparison.OrdinalIgnoreCase);
             TxtThemeIcon.Text = isLight ? "☀️" : "🌙";
-            RadioThemeLight.IsChecked = isLight;
-            RadioThemeDark.IsChecked = !isLight;
+            _isUpdatingThemeUi = true;
+            try
+            {
+                RadioThemeLight.IsChecked = isLight;
+                RadioThemeDark.IsChecked = !isLight;
+            }
+            finally { _isUpdatingThemeUi = false; }
 
             UpdateTabButtonsVisual();
             UpdateDpiStagesDisplay();
@@ -619,9 +684,15 @@ namespace MouseControl
 
         private void ChkStartup_Changed(object sender, RoutedEventArgs e)
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _isUpdatingStartupUi) return;
             bool enable = ChkStartup.IsChecked == true;
-            StartupManager.SetStartup(enable);
+            if (!StartupManager.SetStartup(enable))
+            {
+                _isUpdatingStartupUi = true;
+                try { ChkStartup.IsChecked = !enable; }
+                finally { _isUpdatingStartupUi = false; }
+                return;
+            }
             _settings.StartWithWindows = enable;
             _settings.Save();
         }
@@ -640,13 +711,16 @@ namespace MouseControl
             }
         }
 
-        private void MainWindow_KeyDown(object sender, KeyEventArgs e)
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_isCapturingKey)
             {
-                _isCapturingKey = false;
+                e.Handled = true;
                 Key key = (e.Key == Key.System ? e.SystemKey : e.Key);
+                int vk = KeyInterop.VirtualKeyFromKey(key);
+                if (vk == 0) return;
 
+                _isCapturingKey = false;
                 if (key == Key.Escape)
                 {
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
@@ -661,11 +735,9 @@ namespace MouseControl
                     _settings.Save();
                     ((App)Application.Current).AutoClicker?.UpdateHookState();
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
-                    e.Handled = true;
                     return;
                 }
 
-                int vk = KeyInterop.VirtualKeyFromKey(key);
                 string keyText = key.ToString();
 
                 if (vk == 0xA0 || vk == 0xA1 || vk == 0x10)
@@ -692,7 +764,6 @@ namespace MouseControl
                 ((App)Application.Current).AutoClicker?.UpdateHookState();
 
                 TxtKeyName.Text = keyText;
-                e.Handled = true;
             }
         }
 
@@ -746,6 +817,8 @@ namespace MouseControl
                     // Любой другой клик (ЛКМ) отменяет захват и восстанавливает текущую клавишу
                     _isCapturingKey = false;
                     TxtKeyName.Text = _settings.ClickerTriggerKeyName;
+                    if (e.ChangedButton == MouseButton.Left && BtnChangeKey.IsMouseOver)
+                        e.Handled = true;
                 }
             }
         }
@@ -774,19 +847,12 @@ namespace MouseControl
             TxtStageDpi5.Text = draft.SensorDpiStages[4].ToString();
             TxtStageDpi6.Text = draft.SensorDpiStages[5].ToString();
 
-            try
-            {
-                if (draft.SensorDpiColors != null && draft.SensorDpiColors.Length == 6)
-                {
-                    DotStage1.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[0])!;
-                    DotStage2.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[1])!;
-                    DotStage3.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[2])!;
-                    DotStage4.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[3])!;
-                    DotStage5.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[4])!;
-                    DotStage6.Fill = (Brush)new BrushConverter().ConvertFromString(draft.SensorDpiColors[5])!;
-                }
-            }
-            catch { }
+            DotStage1.Fill = CreateStageBrush(draft, 0);
+            DotStage2.Fill = CreateStageBrush(draft, 1);
+            DotStage3.Fill = CreateStageBrush(draft, 2);
+            DotStage4.Fill = CreateStageBrush(draft, 3);
+            DotStage5.Fill = CreateStageBrush(draft, 4);
+            DotStage6.Fill = CreateStageBrush(draft, 5);
 
             void HighlightCard(Border card, int stageNum)
             {
@@ -834,22 +900,22 @@ namespace MouseControl
             _isUpdatingDpiUi = false;
         }
 
+        private static Brush CreateStageBrush(AppSettings draft, int index)
+        {
+            var (red, green, blue) = MouseDriver.GetStageColorRgb(draft, index);
+            var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+            brush.Freeze();
+            return brush;
+        }
+
         public void UpdateActiveDpiStage(int stage)
         {
             if (stage < 1 || stage > 6) return;
 
-            _settings.SensorActiveDpiStage = stage;
             if (!_hasSensorEdits) _selectedDpiStage = stage;
             UpdateDpiStagesDisplay();
 
-            int activeDpi = (_settings.SensorDpiStages != null && stage <= _settings.SensorDpiStages.Length)
-                ? _settings.SensorDpiStages[stage - 1]
-                : 800;
-
-            TxtSensorApplyStatus.Text = _hasSensorEdits
-                ? $"Мышь: ступень {stage} ({activeDpi} DPI). Есть несохранённые изменения."
-                : $"✓ С мышки переключен DPI: Ступень {stage} ({activeDpi} DPI)";
-            TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
+            UpdateSensorDraftStatus($"Мышь переключила ступень на {stage} ({_settings.SensorDpiStages[stage - 1]} DPI).");
         }
 
         private void DpiStageCard_Click(object sender, MouseButtonEventArgs e)
@@ -857,10 +923,8 @@ namespace MouseControl
             if (sender is Border border && border.Tag != null && int.TryParse(border.Tag.ToString(), out int stage))
             {
                 _selectedDpiStage = stage;
-                _hasSensorEdits = true;
                 UpdateDpiStagesDisplay();
-                TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
-                TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                UpdateSensorDraftStatus();
             }
         }
 
@@ -868,12 +932,12 @@ namespace MouseControl
         {
             if (_isUpdatingDpiUi || !IsLoaded) return;
 
-            int dpi = (int)(Math.Round(SliderDpi.Value / 50.0) * 50);
+            int step = SliderDpi.Value <= 10000 ? 50 : 100;
+            int dpi = (int)Math.Round(SliderDpi.Value / step, MidpointRounding.AwayFromZero) * step;
             dpi = Math.Clamp(dpi, 100, 12000);
 
             int stageIdx = Math.Clamp(_selectedDpiStage - 1, 0, 5);
             _sensorEditor.Draft.SensorDpiStages[stageIdx] = dpi;
-            _hasSensorEdits = true;
             TxtCurrentStageDpiVal.Text = $"{dpi} DPI";
 
             switch (_selectedDpiStage)
@@ -886,8 +950,20 @@ namespace MouseControl
                 case 6: TxtStageDpi6.Text = dpi.ToString(); break;
             }
 
-            TxtSensorApplyStatus.Text = "Есть несохранённые изменения — нажмите «Применить в мышь»";
-            TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            UpdateSensorDraftStatus();
+        }
+
+        private void UpdateSensorDraftStatus(string? confirmedStatus = null)
+        {
+            _hasSensorEdits = _sensorEditor.HasEdits(_selectedDpiStage);
+            if (_sensorPartiallyApplied)
+                TxtSensorApplyStatus.Text = "Настройки применены частично. Повторите «Применить» или выполните сброс.";
+            else if (_hasSensorEdits)
+                TxtSensorApplyStatus.Text = "Есть несохранённые изменения. Нажмите «Применить в мышь».";
+            else
+                TxtSensorApplyStatus.Text = confirmedStatus ?? "Все изменения сохранены.";
+            TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty,
+                _hasSensorEdits || _sensorPartiallyApplied ? "TextSecondaryBrush" : "AccentColorBrush");
         }
 
         private void BtnDpiPreset_Click(object sender, RoutedEventArgs e)
@@ -898,38 +974,8 @@ namespace MouseControl
             }
         }
 
-        private async void BtnApplySensor_Click(object sender, RoutedEventArgs e)
-        {
-            PanelSensor.IsEnabled = false;
-            BtnApplySensor.IsEnabled = false;
-            BtnResetSensorDefaults.IsEnabled = false;
-            try
-            {
-                var app = (App)Application.Current;
-                var applied = await _sensorEditor.ApplyAsync(_selectedDpiStage, app.MouseDriver.SendSensorConfiguration);
-                if (applied != null)
-                {
-                    _hasSensorEdits = false;
-                    _selectedDpiStage = applied.SensorActiveDpiStage;
-                    UpdateDpiStagesDisplay();
-                    int dpi = applied.SensorDpiStages[applied.SensorActiveDpiStage - 1];
-                    app.TrayManager.UpdateDpiDisplay(applied.SensorActiveDpiStage, dpi);
-                    TxtSensorApplyStatus.Text = $"✓ Ступень {applied.SensorActiveDpiStage} ({dpi} DPI) и профили успешно применены!";
-                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
-                }
-                else
-                {
-                    TxtSensorApplyStatus.Text = "Не удалось полностью применить настройки. Проверьте подключение и повторите.";
-                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-                }
-            }
-            finally
-            {
-                PanelSensor.IsEnabled = true;
-                BtnApplySensor.IsEnabled = true;
-                BtnResetSensorDefaults.IsEnabled = true;
-            }
-        }
+        private async void BtnApplySensor_Click(object sender, RoutedEventArgs e) =>
+            await ApplySensorSettingsAsync(reset: false);
 
         private async void BtnResetSensorDefaults_Click(object sender, RoutedEventArgs e)
         {
@@ -942,25 +988,41 @@ namespace MouseControl
                 MessageBoxImage.Question);
             if (res != MessageBoxResult.Yes) return;
 
+            await ApplySensorSettingsAsync(reset: true);
+        }
+
+        private async Task ApplySensorSettingsAsync(bool reset)
+        {
             PanelSensor.IsEnabled = false;
             BtnApplySensor.IsEnabled = false;
             BtnResetSensorDefaults.IsEnabled = false;
             try
             {
                 var app = (App)Application.Current;
-                var applied = await _sensorEditor.ResetAsync(settings => app.MouseDriver.SendFactoryReset(settings));
-                if (applied != null)
+                var result = reset
+                    ? await _sensorEditor.ResetDetailedAsync(app.MouseDriver.SendFactoryResetDetailed)
+                    : await _sensorEditor.ApplyDetailedAsync(_selectedDpiStage, app.MouseDriver.SendSensorConfigurationDetailed);
+                if (app.IsExiting) return;
+
+                if (result.AppliedSettings is { } applied)
                 {
-                    _hasSensorEdits = false;
+                    _sensorPartiallyApplied = false;
                     _selectedDpiStage = applied.SensorActiveDpiStage;
                     UpdateDpiStagesDisplay();
-                    app.TrayManager.UpdateDpiDisplay(applied.SensorActiveDpiStage, applied.SensorDpiStages[applied.SensorActiveDpiStage - 1]);
-                    TxtSensorApplyStatus.Text = "✓ Заводские настройки мыши (400–12000 DPI) успешно восстановлены!";
-                    TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentColorBrush");
+                    int dpi = applied.SensorDpiStages[_selectedDpiStage - 1];
+                    app.TrayManager.UpdateDpiDisplay(_selectedDpiStage, dpi);
+                    UpdateSensorDraftStatus(reset
+                        ? "Заводские настройки мыши восстановлены."
+                        : $"Настройки применены. Ступень {_selectedDpiStage} ({dpi} DPI).");
+                }
+                else if (result.Status == SensorApplyStatus.PartialFailure || _sensorPartiallyApplied)
+                {
+                    _sensorPartiallyApplied = true;
+                    UpdateSensorDraftStatus();
                 }
                 else
                 {
-                    TxtSensorApplyStatus.Text = "Не удалось полностью сбросить настройки. Проверьте подключение и повторите.";
+                    TxtSensorApplyStatus.Text = "Мышь не приняла настройки. Проверьте подключение и повторите.";
                     TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
                 }
             }

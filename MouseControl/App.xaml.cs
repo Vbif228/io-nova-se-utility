@@ -25,6 +25,7 @@ namespace MouseControl
         public bool IsExiting => _isExiting;
 
         public AppSettings Settings { get; private set; } = null!;
+        internal SensorSettingsEditor SensorEditor { get; private set; } = null!;
         public MouseDriver MouseDriver { get; private set; } = null!;
         public AutoClicker AutoClicker { get; private set; } = null!;
         public NotificationManager NotificationManager { get; private set; } = null!;
@@ -112,22 +113,7 @@ namespace MouseControl
                             if (_activateEvent.WaitOne(1000))
                             {
                                 if (_isExiting) break;
-                                Dispatcher.BeginInvoke(() =>
-                                {
-                                    if (MainWindowInstance == null)
-                                    {
-                                        MainWindowInstance = new MainWindow();
-                                    }
-                                    MainWindowInstance.Show();
-                                    if (MainWindowInstance.WindowState == WindowState.Minimized)
-                                    {
-                                        MainWindowInstance.WindowState = WindowState.Normal;
-                                    }
-                                    MainWindowInstance.Activate();
-                                    MainWindowInstance.Topmost = true;
-                                    MainWindowInstance.Topmost = false;
-                                    MainWindowInstance.Focus();
-                                });
+                                Dispatcher.BeginInvoke(OpenMainWindow);
                             }
                         }
                         catch (ObjectDisposedException) { break; }
@@ -148,6 +134,7 @@ namespace MouseControl
             Log("Mutex acquired. Initializing components...");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Settings = AppSettings.Load();
+            SensorEditor = new SensorSettingsEditor(Settings);
             ThemeManager.ApplyTheme(Settings.Theme);
 
             MouseDriver = new MouseDriver();
@@ -159,16 +146,7 @@ namespace MouseControl
                 onOpenRequested: () =>
                 {
                     if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        if (MainWindowInstance == null)
-                        {
-                            MainWindowInstance = new MainWindow();
-                        }
-                        MainWindowInstance.Show();
-                        MainWindowInstance.WindowState = WindowState.Normal;
-                        MainWindowInstance.Activate();
-                    });
+                    Dispatcher.BeginInvoke(OpenMainWindow);
                 },
                 onExitRequested: () =>
                 {
@@ -180,9 +158,11 @@ namespace MouseControl
                     if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
                     Dispatcher.BeginInvoke(() =>
                     {
+                        if (_isExiting) return;
                         Settings.ClickerEnabled = !Settings.ClickerEnabled;
                         Settings.Save();
                         AutoClicker?.UpdateHookState();
+                        TrayManager?.UpdateClickerMenuState(Settings.ClickerEnabled);
                         MainWindowInstance?.SyncClickerState();
                     });
                 }
@@ -210,16 +190,14 @@ namespace MouseControl
 
             MouseDriver.DpiStageChanged += (stage) =>
             {
-                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                if (_isExiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                long stageVersion = SensorEditor.ObserveHardwareDpiStage(stage);
 
                 try
                 {
                     Dispatcher.BeginInvoke(() =>
                     {
-                        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-
-                        Settings.SensorActiveDpiStage = stage;
-                        Settings.Save();
+                        if (_isExiting || !SensorEditor.PublishHardwareDpiStage(stageVersion)) return;
 
                         int currentDpi = 800;
                         if (Settings.SensorDpiStages != null && stage >= 1 && stage <= Settings.SensorDpiStages.Length)
@@ -256,8 +234,23 @@ namespace MouseControl
             catch (Exception ex)
             {
                 Log($"CRITICAL MainWindow creation failure: {ex}");
+                ExitApplication();
+                return;
             }
             Log("Application_Startup finished.");
+        }
+
+        private void OpenMainWindow()
+        {
+            if (_isExiting || MainWindowInstance == null) return;
+            MainWindowInstance.Show();
+            if (MainWindowInstance.WindowState == WindowState.Minimized)
+                MainWindowInstance.WindowState = WindowState.Normal;
+            MainWindowInstance.Activate();
+            bool wasTopmost = MainWindowInstance.Topmost;
+            MainWindowInstance.Topmost = true;
+            MainWindowInstance.Topmost = wasTopmost;
+            MainWindowInstance.Focus();
         }
 
         public void ExitApplication()
@@ -272,9 +265,13 @@ namespace MouseControl
             try { _activateEvent?.Dispose(); } catch { }
             _activateEvent = null;
 
-            try { AutoClicker?.FlushClicksToSettings(); } catch { }
-            try { Settings?.Save(); } catch { }
-            try { AutoClicker?.Dispose(); } catch { }
+            MainWindowInstance?.StopPendingSettingsSave();
+            try
+            {
+                if (AutoClicker != null) AutoClicker.Dispose();
+                else Settings?.Save();
+            }
+            catch { }
             try { MouseDriver?.Dispose(); } catch { }
             try { TrayManager?.Dispose(); } catch { }
 
@@ -294,8 +291,14 @@ namespace MouseControl
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "MouseControl", "app.log");
             try { File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss.fff}] Application_Exit called with code: {e.ApplicationExitCode}\n"); } catch { }
-            try { AutoClicker?.FlushClicksToSettings(); } catch { }
-            try { Settings?.Save(); } catch { }
+            if (_isExiting) return;
+            MainWindowInstance?.StopPendingSettingsSave();
+            try
+            {
+                if (AutoClicker != null) AutoClicker.FlushClicksToSettings();
+                else Settings?.Save();
+            }
+            catch { }
         }
     }
 }

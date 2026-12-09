@@ -16,6 +16,9 @@ namespace MouseControl.Services
         private readonly AppSettings _settings;
         private readonly Action _saveSettings;
         private readonly Action<uint> _sendMouseEvent;
+        private readonly bool _usesNativeMouseEvents;
+        private readonly Func<int, bool> _isKeyDown;
+        private readonly Func<long> _timestamp;
         private readonly object _saveLock = new();
         private Thread? _clickThread;
         private Thread? _hookThread;
@@ -28,6 +31,8 @@ namespace MouseControl.Services
         private volatile bool _physicalRmbDown = false;
         private volatile bool _physicalTriggerDown = false;
         private volatile bool _isButtonDown = false;
+        private long _lastPhysicalTriggerDownTick;
+        private long _lastSyntheticLmbUpTick = long.MinValue;
 
         // Debounce & Click Counter tracking
         private long _lastPhysicalLmbDownTick = 0;
@@ -38,7 +43,7 @@ namespace MouseControl.Services
         private bool _rmbDownSuppressed = false;
         private long _lastLmbSuppressedTick = 0;
         private long _lastRmbSuppressedTick = 0;
-        private readonly ManualResetEventSlim _wakeEvent = new(false);
+        private readonly AutoResetEvent _wakeEvent = new(false);
 
         private long _totalLmbClicks = 0;
         private long _totalRmbClicks = 0;
@@ -47,12 +52,17 @@ namespace MouseControl.Services
 
         private int _dirtyClicks = 0;
         private int _dispatchPending = 0;
+        private long _clicksVersion;
         private readonly object _hookLock = new();
 
         private readonly WaitCallback _dispatchClicksCallback;
         private readonly WaitCallback _saveClicksCallback;
 
         private IntPtr _mouseHook = IntPtr.Zero;
+        private volatile bool _mouseHookNeedsReset;
+        private long _injectedLmbEventsSeen;
+        private long _lastInjectedLmbEventsSeen;
+        private int _clicksWithoutHookEvents;
         private IntPtr _kbdHook = IntPtr.Zero;
         private volatile uint _hookThreadNativeId = 0;
         private WinApi.LowLevelProc? _mouseProc;
@@ -95,37 +105,27 @@ namespace MouseControl.Services
         {
         }
 
-        internal AutoClicker(AppSettings settings, Action saveSettings, Action<uint>? sendMouseEvent = null)
+        internal AutoClicker(AppSettings settings, Action saveSettings, Action<uint>? sendMouseEvent = null,
+            Func<int, bool>? isKeyDown = null, Func<long>? timestamp = null)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _saveSettings = saveSettings ?? throw new ArgumentNullException(nameof(saveSettings));
+            _usesNativeMouseEvents = sendMouseEvent == null;
             _sendMouseEvent = sendMouseEvent ??
                 (flags => WinApi.mouse_event(flags, 0, 0, 0, UIntPtr.Zero));
+            _isKeyDown = isKeyDown ?? (vk => (WinApi.GetAsyncKeyState(vk) & 0x8000) != 0);
+            _timestamp = timestamp ?? Stopwatch.GetTimestamp;
             _totalLmbClicks = _settings.TotalLmbClicks;
             _totalRmbClicks = _settings.TotalRmbClicks;
 
-            _dispatchClicksCallback = _ =>
-            {
-                try
-                {
-                    ClicksChanged?.Invoke(
-                        Interlocked.Read(ref _totalLmbClicks),
-                        Interlocked.Read(ref _totalRmbClicks),
-                        Interlocked.Read(ref _sessionLmbClicks),
-                        Interlocked.Read(ref _sessionRmbClicks));
-                }
-                catch { }
-                finally
-                {
-                    Interlocked.Exchange(ref _dispatchPending, 0);
-                }
-            };
+            _dispatchClicksCallback = _ => PublishClicks();
 
             _saveClicksCallback = _ => FlushClicksToSettings();
         }
 
         private void SetTimerPeriod(bool enable)
         {
+            if (!_usesNativeMouseEvents) return;
             if (enable && !_timerPeriodActive)
             {
                 if (WinApi.TimeBeginPeriod(1) == 0)
@@ -142,7 +142,7 @@ namespace MouseControl.Services
         {
             Interlocked.Exchange(ref _sessionLmbClicks, 0);
             Interlocked.Exchange(ref _sessionRmbClicks, 0);
-            ClicksChanged?.Invoke(TotalLmbClicks, TotalRmbClicks, 0, 0);
+            ScheduleClicksDispatch();
         }
 
         public void FlushClicksToSettings()
@@ -163,12 +163,20 @@ namespace MouseControl.Services
 
         public void UpdateHookState()
         {
-            _physicalTriggerDown = false;
-            _toggleState = false;
-            if (_hookThreadNativeId != 0)
+            lock (_disposeLock)
             {
-                WinApi.PostThreadMessage(_hookThreadNativeId, WM_UPDATE_HOOKS, UIntPtr.Zero, IntPtr.Zero);
+                if (_disposed) return;
+                _physicalTriggerDown = false;
+                _toggleState = false;
+                _wakeEvent.Set();
+                PostHookMessage(WM_UPDATE_HOOKS);
             }
+        }
+
+        private bool PostHookMessage(uint message)
+        {
+            uint threadId = _hookThreadNativeId;
+            return threadId != 0 && WinApi.PostThreadMessage(threadId, message, UIntPtr.Zero, IntPtr.Zero);
         }
 
         public void Start()
@@ -179,13 +187,16 @@ namespace MouseControl.Services
 
                 _running = true;
 
-                _hookThread = new Thread(HookThreadWorker)
+                if (_usesNativeMouseEvents)
                 {
-                    IsBackground = true,
-                    Priority = ThreadPriority.Highest,
-                    Name = "AutoClicker_HookThread"
-                };
-                _hookThread.Start();
+                    _hookThread = new Thread(HookThreadWorker)
+                    {
+                        IsBackground = true,
+                        Priority = ThreadPriority.Highest,
+                        Name = "AutoClicker_HookThread"
+                    };
+                    _hookThread.Start();
+                }
 
                 _clickThread = new Thread(ClickerLoop)
                 {
@@ -201,6 +212,7 @@ namespace MouseControl.Services
         {
             try
             {
+                WinApi.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
                 _hookThreadNativeId = WinApi.GetCurrentThreadId();
                 _mouseProc = MouseHookCallback;
                 _kbdProc = KeyboardHookCallback;
@@ -224,8 +236,13 @@ namespace MouseControl.Services
             {
                 UnhookHandles();
                 _hookThreadNativeId = 0;
+                _wakeEvent.Set();
             }
         }
+
+        internal bool NeedsKeyboardHook => _settings.ClickerEnabled &&
+            (_settings.ClickerTriggerVk is not (WinApi.VK_MBUTTON or WinApi.VK_XBUTTON1 or WinApi.VK_XBUTTON2) ||
+             _settings.ClickerMode == "Toggle");
 
         private void UpdateHooksInternal()
         {
@@ -237,18 +254,20 @@ namespace MouseControl.Services
                     return;
                 }
 
-                // Keyboard hook is ONLY needed if Clicker is enabled and trigger is not a side or middle mouse button
-                bool isMouseTrigger = _settings.ClickerTriggerVk == WinApi.VK_XBUTTON1 || _settings.ClickerTriggerVk == WinApi.VK_XBUTTON2 || _settings.ClickerTriggerVk == WinApi.VK_MBUTTON;
-                bool needKbd = _settings.ClickerEnabled && !isMouseTrigger;
-
                 IntPtr hMod = WinApi.GetModuleHandle(null);
 
+                if (_mouseHookNeedsReset)
+                {
+                    IntPtr oldHook = Interlocked.Exchange(ref _mouseHook, IntPtr.Zero);
+                    _mouseHookNeedsReset = false;
+                    if (oldHook != IntPtr.Zero)
+                        WinApi.UnhookWindowsHookEx(oldHook);
+                }
                 if (_mouseHook == IntPtr.Zero && _mouseProc != null)
                 {
-                    _mouseHook = WinApi.SetWindowsHookEx(WinApi.WH_MOUSE_LL, _mouseProc, hMod, 0);
+                    Volatile.Write(ref _mouseHook, WinApi.SetWindowsHookEx(WinApi.WH_MOUSE_LL, _mouseProc, hMod, 0));
                 }
-
-                if (needKbd)
+                if (NeedsKeyboardHook)
                 {
                     if (_kbdHook == IntPtr.Zero && _kbdProc != null)
                     {
@@ -262,8 +281,6 @@ namespace MouseControl.Services
                         WinApi.UnhookWindowsHookEx(_kbdHook);
                         _kbdHook = IntPtr.Zero;
                     }
-                    _physicalTriggerDown = false;
-                    _toggleState = false;
                 }
             }
         }
@@ -275,7 +292,7 @@ namespace MouseControl.Services
                 if (_mouseHook != IntPtr.Zero)
                 {
                     WinApi.UnhookWindowsHookEx(_mouseHook);
-                    _mouseHook = IntPtr.Zero;
+                    Volatile.Write(ref _mouseHook, IntPtr.Zero);
                 }
                 if (_kbdHook != IntPtr.Zero)
                 {
@@ -304,17 +321,22 @@ namespace MouseControl.Services
                 uint flags = (uint)Marshal.ReadInt32(lParam, 12);
                 bool isPhysical = (flags & WinApi.LLMHF_INJECTED) == 0;
 
-                if (isPhysical)
+                if (!isPhysical)
                 {
-                    long now = Environment.TickCount64;
+                    if (msg is WinApi.WM_LBUTTONDOWN or WinApi.WM_LBUTTONUP)
+                        Interlocked.Increment(ref _injectedLmbEventsSeen);
+                }
+                else
+                {
+                    long now = _timestamp();
 
                     if (msg == WinApi.WM_LBUTTONDOWN)
                     {
                         if (_settings.DebounceEnabled && !_physicalLmbDown)
                         {
                             int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 40);
-                            long diffUp = now - _lastPhysicalLmbUpTick;
-                            long lastHoldDuration = _lastPhysicalLmbUpTick - _lastPhysicalLmbDownTick;
+                            double diffUp = ElapsedMilliseconds(_lastPhysicalLmbUpTick, now);
+                            double lastHoldDuration = ElapsedMilliseconds(_lastPhysicalLmbDownTick, _lastPhysicalLmbUpTick);
 
                             // Подавляем только быстрый после-отпускной дребезг (bounce), не трогая восстановление после долгого зажима (drag/spray > 80ms)
                             if (_lastPhysicalLmbUpTick > 0 && diffUp < debounceThreshold && lastHoldDuration >= 0 && lastHoldDuration < 80)
@@ -326,20 +348,20 @@ namespace MouseControl.Services
                         }
 
                         _lmbDownSuppressed = false;
-                        _lastPhysicalLmbDownTick = now;
+                        Volatile.Write(ref _lastPhysicalLmbDownTick, now);
                         _physicalLmbDown = true;
                         _wakeEvent.Set();
 
                         Interlocked.Increment(ref _totalLmbClicks);
                         Interlocked.Increment(ref _sessionLmbClicks);
-                        ScheduleClicksDispatch();
+                        RecordPhysicalClick();
                     }
                     else if (msg == WinApi.WM_LBUTTONUP)
                     {
                         if (_lmbDownSuppressed)
                         {
                             _lmbDownSuppressed = false;
-                            long diffSuppressed = now - _lastLmbSuppressedTick;
+                            double diffSuppressed = ElapsedMilliseconds(_lastLmbSuppressedTick, now);
                             int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 40);
 
                             // Блокируем только парный UP от подавленного фантомного клика (дребезг в пределах threshold * 2).
@@ -358,8 +380,8 @@ namespace MouseControl.Services
                         if (_settings.DebounceEnabled && !_physicalRmbDown)
                         {
                             int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 40);
-                            long diffUp = now - _lastPhysicalRmbUpTick;
-                            long lastHoldDuration = _lastPhysicalRmbUpTick - _lastPhysicalRmbDownTick;
+                            double diffUp = ElapsedMilliseconds(_lastPhysicalRmbUpTick, now);
+                            double lastHoldDuration = ElapsedMilliseconds(_lastPhysicalRmbDownTick, _lastPhysicalRmbUpTick);
 
                             // Подавляем только быстрый после-отпускной дребезг (bounce), не трогая восстановление после долгого зажима (drag/spray > 80ms)
                             if (_lastPhysicalRmbUpTick > 0 && diffUp < debounceThreshold && lastHoldDuration >= 0 && lastHoldDuration < 80)
@@ -376,14 +398,14 @@ namespace MouseControl.Services
 
                         Interlocked.Increment(ref _totalRmbClicks);
                         Interlocked.Increment(ref _sessionRmbClicks);
-                        ScheduleClicksDispatch();
+                        RecordPhysicalClick();
                     }
                     else if (msg == WinApi.WM_RBUTTONUP)
                     {
                         if (_rmbDownSuppressed)
                         {
                             _rmbDownSuppressed = false;
-                            long diffSuppressed = now - _lastRmbSuppressedTick;
+                            double diffSuppressed = ElapsedMilliseconds(_lastRmbSuppressedTick, now);
                             int debounceThreshold = Math.Clamp(_settings.DebounceMs, 5, 40);
 
                             // Блокируем только парный UP от подавленного фантомного клика (дребезг в пределах threshold * 2).
@@ -400,23 +422,7 @@ namespace MouseControl.Services
                     {
                         if (_settings.ClickerEnabled && _settings.ClickerTriggerVk == WinApi.VK_MBUTTON)
                         {
-                            if (msg == WinApi.WM_MBUTTONDOWN)
-                            {
-                                if (!_physicalTriggerDown)
-                                {
-                                    _physicalTriggerDown = true;
-                                    if (_settings.ClickerMode == "Toggle")
-                                    {
-                                        _toggleState = !_toggleState;
-                                    }
-                                    _wakeEvent.Set();
-                                }
-                            }
-                            else
-                            {
-                                _physicalTriggerDown = false;
-                                _wakeEvent.Set();
-                            }
+                            UpdatePhysicalTrigger(msg == WinApi.WM_MBUTTONDOWN, now);
                         }
                     }
                     else if (msg == WinApi.WM_XBUTTONDOWN || msg == WinApi.WM_XBUTTONUP)
@@ -428,23 +434,7 @@ namespace MouseControl.Services
                             int vk = xbutton == 1 ? WinApi.VK_XBUTTON1 : (xbutton == 2 ? WinApi.VK_XBUTTON2 : 0);
                             if (vk != 0 && vk == _settings.ClickerTriggerVk)
                             {
-                                if (msg == WinApi.WM_XBUTTONDOWN)
-                                {
-                                    if (!_physicalTriggerDown)
-                                    {
-                                        _physicalTriggerDown = true;
-                                        if (_settings.ClickerMode == "Toggle")
-                                        {
-                                            _toggleState = !_toggleState;
-                                        }
-                                        _wakeEvent.Set();
-                                    }
-                                }
-                                else
-                                {
-                                    _physicalTriggerDown = false;
-                                    _wakeEvent.Set();
-                                }
+                                UpdatePhysicalTrigger(msg == WinApi.WM_XBUTTONDOWN, now);
                             }
                         }
                     }
@@ -456,17 +446,60 @@ namespace MouseControl.Services
 
         private void ScheduleClicksDispatch()
         {
-            if (Interlocked.Exchange(ref _dispatchPending, 1) == 0)
-            {
+            Interlocked.Increment(ref _clicksVersion);
+            if (Interlocked.CompareExchange(ref _dispatchPending, 1, 0) == 0)
                 ThreadPool.QueueUserWorkItem(_dispatchClicksCallback);
-            }
+        }
 
+        private void PublishClicks()
+        {
+            long publishedVersion;
+            do
+            {
+                publishedVersion = Volatile.Read(ref _clicksVersion);
+                try
+                {
+                    ClicksChanged?.Invoke(TotalLmbClicks, TotalRmbClicks, SessionLmbClicks, SessionRmbClicks);
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _dispatchPending, 0);
+                }
+            }
+            while (publishedVersion != Volatile.Read(ref _clicksVersion) &&
+                   Interlocked.CompareExchange(ref _dispatchPending, 1, 0) == 0);
+        }
+
+        private void RecordPhysicalClick()
+        {
+            ScheduleClicksDispatch();
             int dirty = Interlocked.Increment(ref _dirtyClicks);
             if (dirty >= 50)
             {
                 Interlocked.Exchange(ref _dirtyClicks, 0);
                 ThreadPool.QueueUserWorkItem(_saveClicksCallback);
             }
+        }
+
+        private static double ElapsedMilliseconds(long start, long end) =>
+            (end - start) * (1000.0 / Stopwatch.Frequency);
+
+        private void UpdatePhysicalTrigger(bool isDown, long now)
+        {
+            if (isDown)
+            {
+                if (_physicalTriggerDown) return;
+                Volatile.Write(ref _lastPhysicalTriggerDownTick, now);
+                _physicalTriggerDown = true;
+                if (_settings.ClickerMode == "Toggle")
+                    _toggleState = !_toggleState;
+            }
+            else
+            {
+                _physicalTriggerDown = false;
+            }
+            _wakeEvent.Set();
         }
 
         internal bool IsTriggerKeyMatch(uint vkCode)
@@ -502,175 +535,146 @@ namespace MouseControl.Services
             if (nCode >= 0 && _settings.ClickerEnabled)
             {
                 uint vkCode = (uint)Marshal.ReadInt32(lParam, 0); // KBDLLHOOKSTRUCT.vkCode (offset 0)
-
-                // Emergency stop: Escape immediately cancels active toggle mode
-                if (vkCode == (uint)WinApi.VK_ESCAPE && _toggleState)
+                uint flags = (uint)Marshal.ReadInt32(lParam, 8);
+                if ((flags & WinApi.LLKHF_INJECTED) == 0)
                 {
-                    _toggleState = false;
-                    _physicalTriggerDown = false;
-                    _wakeEvent.Set();
-                    return WinApi.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
-                }
-
-                if (IsTriggerKeyMatch(vkCode))
-                {
-                    uint flags = (uint)Marshal.ReadInt32(lParam, 8); // flags is at offset 8 (vkCode 4, scanCode 4)
-                    if ((flags & WinApi.LLKHF_INJECTED) == 0)
+                    bool isDown = msg is WinApi.WM_KEYDOWN or WinApi.WM_SYSKEYDOWN;
+                    if (vkCode == WinApi.VK_ESCAPE && isDown && _settings.ClickerMode == "Toggle" && _toggleState)
                     {
-                        if (msg == WinApi.WM_KEYDOWN || msg == WinApi.WM_SYSKEYDOWN)
-                        {
-                            if (!_physicalTriggerDown)
-                            {
-                                _physicalTriggerDown = true;
-                                if (_settings.ClickerMode == "Toggle")
-                                {
-                                    _toggleState = !_toggleState;
-                                }
-                                _wakeEvent.Set();
-                            }
-                        }
-                        else
-                        {
-                            _physicalTriggerDown = false;
-                            _wakeEvent.Set();
-                        }
+                        _toggleState = false;
+                        _wakeEvent.Set();
+                    }
+                    else if (IsTriggerKeyMatch(vkCode))
+                    {
+                        UpdatePhysicalTrigger(isDown, _timestamp());
                     }
                 }
             }
             return WinApi.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
         }
 
+        internal bool ShouldClick()
+        {
+            if (!_running || !_settings.ClickerEnabled || _mouseHookNeedsReset ||
+                (_usesNativeMouseEvents && Volatile.Read(ref _mouseHook) == IntPtr.Zero))
+                return false;
+
+            if (_physicalTriggerDown && !_isKeyDown(_settings.ClickerTriggerVk) &&
+                ElapsedMilliseconds(Volatile.Read(ref _lastPhysicalTriggerDownTick), _timestamp()) > 80)
+                _physicalTriggerDown = false;
+
+            if (_physicalLmbDown)
+            {
+                // A new physical DOWN makes the async state usable again after an injected LEFTUP.
+                long downTick = Volatile.Read(ref _lastPhysicalLmbDownTick);
+                if (downTick > _lastSyntheticLmbUpTick && !_isKeyDown(WinApi.VK_LBUTTON) &&
+                    ElapsedMilliseconds(downTick, _timestamp()) > 80 &&
+                    downTick == Volatile.Read(ref _lastPhysicalLmbDownTick))
+                    _physicalLmbDown = false;
+            }
+
+            return _physicalLmbDown && (_settings.ClickerMode == "Toggle" ? _toggleState : _physicalTriggerDown);
+        }
+
+        internal void CheckMouseHookDelivery()
+        {
+            long seen = Interlocked.Read(ref _injectedLmbEventsSeen);
+            if (seen != _lastInjectedLmbEventsSeen)
+            {
+                _lastInjectedLmbEventsSeen = seen;
+                _clicksWithoutHookEvents = 0;
+                return;
+            }
+
+            if (++_clicksWithoutHookEvents < 5) return;
+
+            _clicksWithoutHookEvents = 0;
+            _mouseHookNeedsReset = true;
+            _physicalLmbDown = false;
+            _physicalTriggerDown = false;
+            _toggleState = false;
+            EnsureMouseReleased();
+            PostHookMessage(WM_UPDATE_HOOKS);
+            IsClicking = false;
+        }
+
         private void ClickerLoop()
         {
             var sw = new Stopwatch();
+            long nextHookRetry = 0;
 
             try
             {
                 while (_running)
                 {
-                    if (!_settings.ClickerEnabled)
+                    if (!ShouldClick())
                     {
-                        EnsureMouseReleased();
+                        if (!_settings.ClickerEnabled) _toggleState = false;
                         IsClicking = false;
-                        _toggleState = false;
                         SetTimerPeriod(false);
-                        Thread.Sleep(50);
+                        if (_usesNativeMouseEvents &&
+                            (_mouseHookNeedsReset || Volatile.Read(ref _mouseHook) == IntPtr.Zero))
+                        {
+                            long now = Environment.TickCount64;
+                            if (now >= nextHookRetry)
+                            {
+                                PostHookMessage(WM_UPDATE_HOOKS);
+                                nextHookRetry = now + 250;
+                            }
+                        }
+                        _wakeEvent.WaitOne(20);
                         continue;
                     }
 
-                    // Клавишу-триггер кликер никогда не эмулирует, поэтому GetAsyncKeyState для неё всегда точен:
-                    bool asyncTrigger = (WinApi.GetAsyncKeyState(_settings.ClickerTriggerVk) & 0x8000) != 0;
-                    if (!asyncTrigger && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON1 && _settings.ClickerTriggerVk != WinApi.VK_XBUTTON2 && _settings.ClickerTriggerVk != WinApi.VK_MBUTTON)
+                    SetTimerPeriod(true);
+                    IsClicking = true;
+
+                    int cps = Math.Clamp(_settings.ClickerCps, 1, 60);
+                    double intervalMs = 1000.0 / cps;
+                    if (_settings.ClickerHumanizer && cps > 3)
                     {
-                        _physicalTriggerDown = false;
+                        double jitterLimit = Math.Min(3.0, intervalMs - 14.0);
+                        intervalMs += (Random.Shared.NextDouble() * 2 - 1) * jitterLimit;
                     }
 
-                    bool isTriggerActive = asyncTrigger || _physicalTriggerDown;
+                    int downDurationMs = cps <= 4 ? 25 : Math.Clamp((int)(intervalMs * 0.4), 8, 18);
+                    double upDurationMs = intervalMs - downDurationMs;
 
-                    if (!IsClicking && !_isButtonDown)
+                    _isButtonDown = true;
+                    _sendMouseEvent(WinApi.MOUSEEVENTF_LEFTDOWN);
+
+                    sw.Restart();
+                    while (sw.Elapsed.TotalMilliseconds < downDurationMs && _running)
+                        Thread.Sleep(1);
+
+                    EnsureMouseReleased();
+                    if (_usesNativeMouseEvents && Volatile.Read(ref _mouseHook) != IntPtr.Zero)
+                        CheckMouseHookDelivery();
+
+                    try { ClickPerformed?.Invoke(); }
+                    catch { }
+
+                    sw.Restart();
+                    while (ShouldClick())
                     {
-                        bool asyncLmb = (WinApi.GetAsyncKeyState(WinApi.VK_LBUTTON) & 0x8000) != 0;
-                        if (asyncLmb)
-                        {
-                            // Если физическая ЛКМ уже зажата (например, нажата до триггера), фиксируем это:
-                            _physicalLmbDown = true;
-                        }
-                        else if (Environment.TickCount64 - _lastPhysicalLmbDownTick > 80)
-                        {
-                            // Сбрасываем залипший флаг только если с момента WM_LBUTTONDOWN прошло > 80 мс,
-                            // чтобы не затереть _physicalLmbDown до завершения CallNextHookEx:
-                            _physicalLmbDown = false;
-                        }
-                    }
-
-                    // Кликаем ТОЛЬКО при одновременном зажатии триггера И физической ЛКМ:
-                    bool shouldClick;
-                    if (_settings.ClickerMode == "Toggle")
-                    {
-                        shouldClick = _toggleState && _physicalLmbDown;
-                    }
-                    else // Hold mode
-                    {
-                        shouldClick = isTriggerActive && _physicalLmbDown;
-                    }
-
-                    if (shouldClick)
-                    {
-                        SetTimerPeriod(true);
-                        IsClicking = true;
-
-                        // Calculate timing based on CPS (1 to 60 CPS)
-                        int cps = Math.Clamp(_settings.ClickerCps, 1, 60);
-                        double totalIntervalMs = 1000.0 / cps;
-
-                        if (_settings.ClickerHumanizer && cps > 3)
-                        {
-                            // Add jitter +/- 2 to 4 ms
-                            int jitter = Random.Shared.Next(-3, 4);
-                            totalIntervalMs = Math.Max(12.0, totalIntervalMs + jitter);
-                        }
-
-                        int downDurationMs;
-                        double upDurationMs;
-
-                        if (cps <= 4)
-                        {
-                            // For slow rates (1-4 CPS), hold button down for clean 25ms, wait the rest
-                            downDurationMs = 25;
-                            upDurationMs = Math.Max(20.0, totalIntervalMs - downDurationMs);
-                        }
+                        double remaining = upDurationMs - sw.Elapsed.TotalMilliseconds;
+                        if (remaining <= 0) break;
+                        if (remaining > 2)
+                            _wakeEvent.WaitOne(Math.Min(20, (int)remaining - 1));
                         else
-                        {
-                            downDurationMs = Math.Clamp((int)(totalIntervalMs * 0.4), 8, 18);
-                            upDurationMs = Math.Max(6.0, totalIntervalMs - downDurationMs);
-                        }
-
-                        _sendMouseEvent(WinApi.MOUSEEVENTF_LEFTDOWN);
-                        _isButtonDown = true;
-
-                        sw.Restart();
-                        while (sw.Elapsed.TotalMilliseconds < downDurationMs && _running)
-                        {
-                            Thread.Sleep(1);
-                        }
-
-                        _sendMouseEvent(WinApi.MOUSEEVENTF_LEFTUP);
-                        _isButtonDown = false;
-
-                        try
-                        {
-                            ClickPerformed?.Invoke();
-                        }
-                        catch { }
-
-                        sw.Restart();
-                        while (sw.Elapsed.TotalMilliseconds < upDurationMs && _running)
-                        {
-                            if (upDurationMs - sw.Elapsed.TotalMilliseconds > 2)
-                                Thread.Sleep(1);
-                            else
-                                Thread.SpinWait(40);
-                        }
-                    }
-                    else
-                    {
-                        if (IsClicking || _isButtonDown)
-                        {
-                            EnsureMouseReleased();
-                            IsClicking = false;
-                            SetTimerPeriod(false);
-                        }
-                        _wakeEvent.Wait(20);
-                        _wakeEvent.Reset();
+                            Thread.SpinWait(40);
                     }
                 }
             }
             catch { }
             finally
             {
-                EnsureMouseReleased();
-                IsClicking = false;
-                SetTimerPeriod(false);
+                try { EnsureMouseReleased(); }
+                finally
+                {
+                    IsClicking = false;
+                    SetTimerPeriod(false);
+                }
             }
         }
 
@@ -680,6 +684,7 @@ namespace MouseControl.Services
             {
                 _isButtonDown = false;
                 _sendMouseEvent(WinApi.MOUSEEVENTF_LEFTUP);
+                _lastSyntheticLmbUpTick = _timestamp();
             }
         }
 
@@ -697,22 +702,19 @@ namespace MouseControl.Services
                 _running = false;
 
                 _wakeEvent.Set();
-                IsClicking = false;
                 _toggleState = false;
 
-                if (_hookThreadNativeId != 0)
+                var hookDeadline = Stopwatch.StartNew();
+                while (_hookThread?.IsAlive == true && !PostHookMessage(WinApi.WM_QUIT))
                 {
-                    WinApi.PostThreadMessage(_hookThreadNativeId, WinApi.WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+                    if (hookDeadline.ElapsedMilliseconds >= 1500 || _hookThread.Join(10)) break;
                 }
 
-                _hookThread?.Join();
-                _clickThread?.Join();
+                bool hookJoined = _hookThread?.Join(Math.Max(0, 1500 - (int)hookDeadline.ElapsedMilliseconds)) ?? true;
+                bool clickJoined = _clickThread?.Join(1500) ?? true;
 
-                UnhookHandles();
-                EnsureMouseReleased();
                 FlushClicksToSettings();
-                SetTimerPeriod(false);
-                _wakeEvent.Dispose();
+                if (hookJoined && clickJoined) _wakeEvent.Dispose();
             }
         }
     }

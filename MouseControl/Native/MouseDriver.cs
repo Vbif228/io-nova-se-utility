@@ -1,5 +1,6 @@
 using System.Reflection;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -227,6 +228,7 @@ namespace MouseControl.Native
 
             // Initial hardware scan
             RefreshHardwareState();
+            if (_disposed) return false;
 
             _running = true;
             _pumpThread = new Thread(MessagePumpWorker)
@@ -345,7 +347,11 @@ namespace MouseControl.Native
                 {
                     if (_monitorOpenAttempted)
                     {
-                        CloseMonitor();
+                        if (!CloseMonitor())
+                        {
+                            ScheduleMonitorRetry();
+                            return;
+                        }
                         _monitorOpenAttempted = false;
                     }
 
@@ -492,10 +498,9 @@ namespace MouseControl.Native
                         lock (_stateLock) InvalidateMonitorLocked();
                         try
                         {
-                            if (_monitorOpenAttempted) CloseMonitor();
+                            if (_monitorOpenAttempted && CloseMonitor()) _monitorOpenAttempted = false;
                         }
                         catch { }
-                        _monitorOpenAttempted = false;
 
                         if (_hWnd != IntPtr.Zero)
                         {
@@ -550,7 +555,7 @@ namespace MouseControl.Native
             });
         }
 
-        private void CloseMonitor()
+        private bool CloseMonitor()
         {
             var windows = new List<(IntPtr window, uint thread, IntPtr handle, string className)>();
             if (_hDll != IntPtr.Zero)
@@ -572,12 +577,20 @@ namespace MouseControl.Native
                 {
                     // Quit before the OEM closes the window: its GetMessage loop uses a window filter.
                     WinApi.PostMessage(entry.window, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
-                    if (entry.handle != IntPtr.Zero)
+                }
+
+                var elapsed = Stopwatch.StartNew();
+                foreach (var entry in windows)
+                {
+                    if (entry.handle == IntPtr.Zero) return false;
+                    uint waitResult;
+                    // HID notifications use SendMessage and must finish before the OEM thread can exit.
+                    while ((waitResult = WinApi.WaitForSingleObject(entry.handle, 10)) == 0x00000102)
                     {
-                        // HID notifications use SendMessage and must finish before the OEM thread can exit.
-                        while (WinApi.WaitForSingleObject(entry.handle, 10) == 0x00000102)
-                            WinApi.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+                        if (elapsed.ElapsedMilliseconds >= 1500) return false;
+                        WinApi.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
                     }
+                    if (waitResult != 0) return false;
                 }
                 _closeMonitor?.Invoke();
                 foreach (var entry in windows)
@@ -585,6 +598,7 @@ namespace MouseControl.Native
                     // The OEM DLL leaves its window class registered after Close_DevMonitor.
                     WinApi.UnregisterClass(entry.className, _hDll);
                 }
+                return true;
             }
             finally
             {
@@ -1008,30 +1022,37 @@ namespace MouseControl.Native
 
         public bool SendFactoryReset(AppSettings? settings = null)
         {
-            return SendConfiguration((settings ?? new AppSettings()).CreateSensorSnapshot(), factoryReset: true);
+            return SendFactoryResetDetailed(settings) == SensorApplyStatus.Succeeded;
         }
+
+        public SensorApplyStatus SendFactoryResetDetailed(AppSettings? settings = null) =>
+            SendConfiguration((settings ?? new AppSettings()).CreateSensorSnapshot(), factoryReset: true);
 
         public bool SendActiveDpiStage(int stage, AppSettings? settings = null)
         {
             if (stage < 1 || stage > 6) return false;
             var snapshot = (settings ?? new AppSettings()).CreateSensorSnapshot();
             snapshot.SensorActiveDpiStage = stage;
-            return SendConfiguration(snapshot, factoryReset: false);
+            return SendConfiguration(snapshot, factoryReset: false) == SensorApplyStatus.Succeeded;
         }
 
         public bool SendSensorConfiguration(AppSettings settings)
         {
-            if (settings == null) return false;
-            return SendConfiguration(settings.CreateSensorSnapshot(), factoryReset: false);
+            return SendSensorConfigurationDetailed(settings) == SensorApplyStatus.Succeeded;
         }
 
-        private bool SendConfiguration(AppSettings snapshot, bool factoryReset)
+        public SensorApplyStatus SendSensorConfigurationDetailed(AppSettings settings) =>
+            settings == null ? SensorApplyStatus.FailedBeforeWrite
+                : SendConfiguration(settings.CreateSensorSnapshot(), factoryReset: false);
+
+        private SensorApplyStatus SendConfiguration(AppSettings snapshot, bool factoryReset)
         {
             lock (_featureLock)
             {
                 if (_disposed || _setFeature == null || _openFeature == null || _closeFeature == null)
-                    return false;
+                    return SensorApplyStatus.FailedBeforeWrite;
                 bool opened = false;
+                var failure = SensorApplyStatus.FailedBeforeWrite;
                 bool wired;
                 lock (_stateLock) { wired = _isWired; }
                 int pid = wired ? 0x2015 : 0xFA60;
@@ -1039,25 +1060,27 @@ namespace MouseControl.Native
                 {
                     _setVidPid?.Invoke(0x1D57, pid);
                     opened = _openFeature() != 0;
-                    if (!opened) return false;
+                    if (!opened) return failure;
 
                     if (factoryReset)
                     {
                         byte[] resetReport = { 0x0C, 0x0A, 0x01, 0xFE, 0x01, 0xFE, 0, 0, 0, 0 };
-                        if (!SendFeatureReport(resetReport)) return false;
+                        if (!SendFeatureReport(resetReport)) return failure;
+                        failure = SensorApplyStatus.PartialFailure;
                         Thread.Sleep(500);
                     }
 
-                    if (!SendFeatureReport(BuildSensorReport(snapshot))) return false;
+                    if (!SendFeatureReport(BuildSensorReport(snapshot))) return failure;
+                    failure = SensorApplyStatus.PartialFailure;
                     // The MCU needs time to commit each report before the next command.
                     Thread.Sleep(300);
-                    if (!SendFeatureReport(BuildPollingRateReport(snapshot.SensorPollingRate))) return false;
+                    if (!SendFeatureReport(BuildPollingRateReport(snapshot.SensorPollingRate))) return failure;
                     Thread.Sleep(factoryReset ? 200 : 150);
-                    return true;
+                    return SensorApplyStatus.Succeeded;
                 }
                 catch
                 {
-                    return false;
+                    return failure;
                 }
                 finally
                 {
@@ -1100,28 +1123,37 @@ namespace MouseControl.Native
                 if (_disposed) return;
                 _disposed = true;
 
-                lock (_featureLock)
+                _running = false;
+                IntPtr window = Volatile.Read(ref _hWnd);
+                if (window != IntPtr.Zero)
+                    WinApi.PostMessage(window, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+
+                // A feature call may already be inside the DLL.
+                if (!Monitor.TryEnter(_featureLock, 2000)) return;
+                try
                 {
-                    _running = false;
                     if (_hWnd != IntPtr.Zero)
                         WinApi.PostMessage(_hWnd, WinApi.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                    _running = false;
+                }
+                finally
+                {
+                    Monitor.Exit(_featureLock);
                 }
 
-                _pumpThread?.Join();
+                bool joined = _pumpThread?.Join(2000) ?? true;
+                if (!joined || _monitorOpenAttempted) return;
 
-                lock (_featureLock)
+                _setVidPid = null;
+                _openMonitor = null;
+                _closeMonitor = null;
+                _openFeature = null;
+                _closeFeature = null;
+                _setFeature = null;
+                if (_hDll != IntPtr.Zero)
                 {
-                    _setVidPid = null;
-                    _openMonitor = null;
-                    _closeMonitor = null;
-                    _openFeature = null;
-                    _closeFeature = null;
-                    _setFeature = null;
-                    if (_hDll != IntPtr.Zero)
-                    {
-                        WinApi.FreeLibrary(_hDll);
-                        _hDll = IntPtr.Zero;
-                    }
+                    WinApi.FreeLibrary(_hDll);
+                    _hDll = IntPtr.Zero;
                 }
             }
         }

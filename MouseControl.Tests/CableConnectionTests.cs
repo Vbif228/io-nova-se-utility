@@ -346,10 +346,20 @@ namespace MouseControl.Tests
         [Fact]
         public void OemMonitor_CanRestartRepeatedlyWithoutLosingItsWindow()
         {
-            using var driver = new MouseDriver(() => Environment.TickCount64, () => (false, true));
+            bool simulateWireless = false;
+            using var driver = new MouseDriver(() => Environment.TickCount64,
+                () => (false, Volatile.Read(ref simulateWireless)));
             Assert.True(driver.Initialize());
             var flags = BindingFlags.NonPublic | BindingFlags.Instance;
             var module = (IntPtr)typeof(MouseDriver).GetField("_hDll", flags)!.GetValue(driver)!;
+            var setVidPid = typeof(MouseDriver).GetField("_setVidPid", flags)!;
+            var nativeSetVidPid = (Delegate)setVidPid.GetValue(driver)!;
+            // Exercise the OEM window lifecycle with a VID/PID that cannot match the supported mouse.
+            Func<int, int, int> selectTestDevice = (_, _) => (int)nativeSetVidPid.DynamicInvoke(0xFFFF, 0xFFFF)!;
+            setVidPid.SetValue(driver,
+                Delegate.CreateDelegate(setVidPid.FieldType, selectTestDevice.Target, selectTestDevice.Method));
+            Volatile.Write(ref simulateWireless, true);
+            driver.RefreshHardwareState();
             Assert.True(SpinWait.SpinUntil(() => FindMonitorThread(module) != 0, 5000));
             for (int i = 0; i < 3; i++)
             {

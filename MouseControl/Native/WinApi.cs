@@ -88,7 +88,7 @@ namespace MouseControl.Native
         public const int WM_MOUSEHWHEEL = 0x020E;
 
         public const uint LLMHF_INJECTED = 0x00000001;
-        public const uint LLKHF_INJECTED = 0x00000001;
+        public const uint LLKHF_INJECTED = 0x00000010;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT

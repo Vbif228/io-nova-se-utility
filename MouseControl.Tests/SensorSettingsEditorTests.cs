@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using MouseControl.Models;
 using MouseControl.Services;
@@ -76,6 +77,89 @@ namespace MouseControl.Tests
             Assert.Equal(success ? 1 : 4, settings.SensorActiveDpiStage);
             Assert.Equal(47, settings.ClickerCps);
             Assert.Equal(success ? 1 : 0, saves);
+        }
+
+        [Fact]
+        public async Task PartialApply_ReportsPartialWriteAndKeepsDraftAndSavedConfiguration()
+        {
+            var settings = new AppSettings();
+            var editor = new SensorSettingsEditor(settings, () => throw new InvalidOperationException("Unexpected save"));
+            editor.Draft.SensorDpiStages[1] = 2400;
+            var result = await editor.ApplyDetailedAsync(3, _ => SensorApplyStatus.PartialFailure);
+
+            Assert.Equal(SensorApplyStatus.PartialFailure, result.Status);
+            Assert.Null(result.AppliedSettings);
+            Assert.Equal(800, settings.SensorDpiStages[1]);
+            Assert.Equal(2, settings.SensorActiveDpiStage);
+            Assert.Equal(2400, editor.Draft.SensorDpiStages[1]);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task HardwareDpiChangeDuringWriteWinsOverApplyOrReset(bool reset, bool publishDuringWrite)
+        {
+            using var entered = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            var settings = new AppSettings();
+            AppSettings? persisted = null;
+            var editor = new SensorSettingsEditor(settings, () => persisted = settings.CreateSensorSnapshot());
+            editor.Draft.SensorDpiStages[1] = 2400;
+            int sentStage = 0;
+            SensorApplyStatus Send(AppSettings snapshot)
+            {
+                sentStage = snapshot.SensorActiveDpiStage;
+                entered.Set();
+                return resume.Wait(5000) ? SensorApplyStatus.Succeeded : SensorApplyStatus.FailedBeforeWrite;
+            }
+
+            var write = reset ? editor.ResetDetailedAsync(Send) : editor.ApplyDetailedAsync(4, Send);
+            long version = 0;
+            try
+            {
+                Assert.True(entered.Wait(3000));
+                Assert.Equal(reset ? 1 : 4, sentStage);
+                editor.ObserveHardwareDpiStage(3);
+                version = editor.ObserveHardwareDpiStage(2);
+                if (publishDuringWrite) Assert.True(editor.PublishHardwareDpiStage(version));
+            }
+            finally { resume.Set(); }
+
+            var result = await write;
+            Assert.Equal(SensorApplyStatus.Succeeded, result.Status);
+            Assert.Equal(2, result.AppliedSettings!.SensorActiveDpiStage);
+            Assert.Equal(2, persisted!.SensorActiveDpiStage);
+            Assert.Equal(reset ? 800 : 2400, persisted.SensorDpiStages[1]);
+            Assert.False(editor.PublishHardwareDpiStage(version - 1));
+            if (!publishDuringWrite) Assert.True(editor.PublishHardwareDpiStage(version));
+        }
+
+        [Fact]
+        public async Task QueuedDpiEventFromBeforeApplyCannotOverrideTheAppliedStage()
+        {
+            var settings = new AppSettings();
+            var editor = new SensorSettingsEditor(settings, () => { });
+            long version = editor.ObserveHardwareDpiStage(3);
+
+            Assert.NotNull(await editor.ApplyAsync(4, _ => true));
+            Assert.False(editor.PublishHardwareDpiStage(version));
+            Assert.Equal(4, settings.SensorActiveDpiStage);
+        }
+
+        [Fact]
+        public void SelectingTheSavedStageIsOnlyAnEditWhenTheDraftDiffers()
+        {
+            var settings = new AppSettings();
+            var editor = new SensorSettingsEditor(settings, () => { });
+            Assert.False(editor.HasEdits(2));
+            Assert.True(editor.HasEdits(3));
+            Assert.False(editor.HasEdits(2));
+            editor.Draft.SensorDpiStages[1] = 2400;
+            Assert.True(editor.HasEdits(2));
+            editor.Draft.SensorDpiStages[1] = settings.SensorDpiStages[1];
+            Assert.False(editor.HasEdits(2));
         }
 
         [Fact]

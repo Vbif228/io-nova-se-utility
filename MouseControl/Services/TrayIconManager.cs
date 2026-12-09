@@ -24,6 +24,7 @@ namespace MouseControl.Services
         private ToolStripMenuItem _dpiItem = null!;
         private ToolStripMenuItem _clickerToggleItem = null!;
         private Font? _boldFont;
+        private Font? _menuFont;
         private bool _disposed = false;
 
         public NotifyIcon NotifyIcon => _notifyIcon;
@@ -42,7 +43,6 @@ namespace MouseControl.Services
             _notifyIcon = new NotifyIcon();
             BuildContextMenu();
 
-            _notifyIcon.DoubleClick += (s, e) => _onOpenRequested();
             _notifyIcon.MouseClick += (s, e) =>
             {
                 if (e.Button == MouseButtons.Left)
@@ -57,6 +57,7 @@ namespace MouseControl.Services
 
         private void BuildContextMenu()
         {
+            _menuFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             _contextMenu = new ContextMenuStrip
             {
                 Renderer = new ModernDarkMenuRenderer(),
@@ -65,7 +66,7 @@ namespace MouseControl.Services
                 ShowImageMargin = false,
                 ShowCheckMargin = false,
                 Padding = new Padding(4, 5, 4, 5),
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
+                Font = _menuFont
             };
 
             _boldFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
@@ -101,11 +102,7 @@ namespace MouseControl.Services
             {
                 Padding = new Padding(10, 5, 10, 5)
             };
-            _clickerToggleItem.Click += (s, e) =>
-            {
-                _onToggleClicker();
-                UpdateClickerMenuState(_settings.ClickerEnabled);
-            };
+            _clickerToggleItem.Click += (s, e) => _onToggleClicker();
             _contextMenu.Items.Add(_clickerToggleItem);
 
             _contextMenu.Items.Add(new ToolStripSeparator());
@@ -241,11 +238,11 @@ namespace MouseControl.Services
                 {
                     wheelColor = Color.FromArgb(16, 185, 129);
                 }
-                else if (percentage <= 10)
+                else if (percentage <= _settings.BatteryWarningThreshold2)
                 {
                     wheelColor = Color.FromArgb(239, 68, 68);
                 }
-                else if (percentage <= 20)
+                else if (percentage <= _settings.BatteryWarningThreshold1)
                 {
                     wheelColor = Color.FromArgb(245, 158, 11);
                 }
@@ -314,6 +311,8 @@ namespace MouseControl.Services
 
                 _boldFont?.Dispose();
                 _boldFont = null;
+                _menuFont?.Dispose();
+                _menuFont = null;
 
                 _notifyIcon.Dispose();
             }

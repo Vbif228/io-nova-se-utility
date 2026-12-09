@@ -653,6 +653,7 @@
                                 <Slider x:Name="SliderDpi"
                                         Style="{StaticResource ModernSliderStyle}"
                                         Minimum="100" Maximum="12000" SmallChange="50" LargeChange="200"
+                                        IsSnapToTickEnabled="True"
                                         Value="800" Margin="0,0,0,14"
                                         ValueChanged="SliderDpi_ValueChanged" />
 
@@ -730,10 +731,10 @@
                                                FontSize="15" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}" />
                                     <TextBlock x:Name="TxtClickerStatus"
-                                               Text="Готов к работе (зажмите клавишу + ЛКМ)"
+                                               Text="Готов к работе"
                                                FontSize="13" Margin="0,4,0,0"
                                                Foreground="{DynamicResource AccentColorBrush}" />
-                                    <TextBlock Text="Имитирует непрерывные аппаратные нажатия ЛКМ на уровне Win32 API."
+                                    <TextBlock Text="Имитирует повторные щелчки ЛКМ через Win32."
                                                FontSize="12" Margin="0,4,0,0"
                                                Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </StackPanel>
@@ -801,8 +802,9 @@
                                         <TextBlock Text="Клавиша активации:"
                                                    FontSize="13"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Зажмите эту клавишу и ЛКМ одновременно для авто-кликов. Esc — остановка"
-                                                   FontSize="12" Margin="0,3,0,0"
+                                        <TextBlock x:Name="TxtClickerTriggerHelp"
+                                                   Text="Удерживайте триггер и ЛКМ одновременно."
+                                                   FontSize="12" Margin="0,3,8,0" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                     <Button x:Name="BtnChangeKey" Grid.Column="1"
@@ -821,13 +823,13 @@
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="RadioModeHold"
                                                  Style="{StaticResource ModernRadioButtonStyle}"
-                                                 Content="Удержание (Hold): кликает пока зажато"
+                                                 Content="Удержание (Hold)"
                                                  IsChecked="True"
                                                  Margin="0,0,24,0"
                                                  Checked="RadioMode_Checked" />
                                     <RadioButton x:Name="RadioModeToggle"
                                                  Style="{StaticResource ModernRadioButtonStyle}"
-                                                 Content="Переключатель (Toggle): вкл/выкл по нажатию"
+                                                 Content="Переключатель (Toggle)"
                                                  Checked="RadioMode_Checked" />
                                 </StackPanel>
                             </StackPanel>
@@ -845,7 +847,8 @@
                                            FontSize="14" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            Margin="0,0,0,4" />
-                                <TextBlock Text="Зажмите клавишу активации + ЛКМ на кнопке для проверки скорости:"
+                                <TextBlock x:Name="TxtClickerTestHelp"
+                                           Text="Удерживайте триггер и ЛКМ на кнопке."
                                            FontSize="12"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            Margin="0,0,0,12" />
@@ -1082,7 +1085,7 @@
                                 <TextBlock Text="Mouse Control v1.1.5 • IO by Red Square Nova SE (PAW3311)"
                                            FontSize="13" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="Hardware ID: VID: 1D57 | PID: FA60. Настройки DPI и сенсора сохраняются в профиле мыши."
+                                <TextBlock Text="Hardware ID: VID 1D57, PID FA60 / 2015. Настройки DPI и сенсора сохраняются в профиле мыши."
                                            FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>

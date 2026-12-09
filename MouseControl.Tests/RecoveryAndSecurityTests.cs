@@ -260,22 +260,58 @@ namespace MouseControl.Tests
                 ClickerHumanizer = false, TotalLmbClicks = 7
             };
             var sent = new List<uint>();
+            using var clickReleased = new ManualResetEventSlim();
             AutoClicker? clicker = null;
             using var worker = clicker = new AutoClicker(settings, () => { }, flags =>
             {
                 sent.Add(flags);
                 if (flags == WinApi.MOUSEEVENTF_LEFTUP)
+                {
                     SetField(clicker!, "_running", false);
-            });
-            SetField(worker, "_running", true);
+                    clickReleased.Set();
+                }
+            }, _ => true);
             SetField(worker, "_toggleState", true);
             SetField(worker, "_physicalLmbDown", true);
-            SetField(worker, "_isClicking", true);
-            typeof(AutoClicker).GetMethod("ClickerLoop", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(worker, null);
+            worker.Start();
+            Assert.True(clickReleased.Wait(3000));
+            worker.Dispose();
             Assert.Equal(new[] { WinApi.MOUSEEVENTF_LEFTDOWN, WinApi.MOUSEEVENTF_LEFTUP }, sent);
             Assert.Equal(7, worker.TotalLmbClicks);
             Assert.Equal(0, worker.SessionLmbClicks);
+        }
+
+        [Theory]
+        [InlineData(0, "Mouse 5", -1, 2)]
+        [InlineData(-1, "Mouse 5", 99, 20)]
+        [InlineData(4, null, 2, 2)]
+        [InlineData(4, "  ", 20, 20)]
+        public void Settings_ValidatesEachSensorColorAndRestoresInvalidTrigger(int vk, string? name,
+            int debounceMs, int expectedDebounceMs)
+        {
+            var input = new AppSettings
+            {
+                ClickerTriggerVk = vk,
+                ClickerTriggerKeyName = name!,
+                SensorDpiColors = new[] { "#123abc", "GGGGGG", null!, "123456", "#FF", "#12 345" },
+                SensorKeyDebounceMs = debounceMs
+            };
+            var settings = AppSettings.FromJson(System.Text.Json.JsonSerializer.Serialize(input));
+            Assert.Equal(new[] { "#123abc", "#FF0000", "#00FF00", "#123456", "#00FFFF", "#FF00FF" },
+                settings.SensorDpiColors);
+            Assert.Equal(0xC0, settings.ClickerTriggerVk);
+            Assert.Equal("Ё ( ~ )", settings.ClickerTriggerKeyName);
+            Assert.Equal(expectedDebounceMs, settings.SensorKeyDebounceMs);
+        }
+
+        [Theory]
+        [InlineData(@"""C:\Mouse Control\MouseControl.exe"" --minimized", @"c:\mouse control\mousecontrol.exe", true)]
+        [InlineData(@"C:\Tools\MouseControl.exe --minimized", @"C:\Tools\MouseControl.exe", true)]
+        [InlineData(@"""C:\Old\MouseControl.exe"" --minimized", @"C:\Tools\MouseControl.exe", false)]
+        [InlineData(@"C:\Tools\MouseControl.exe.bak", @"C:\Tools\MouseControl.exe", false)]
+        public void StartupRegistryCommandMustPointToTheCurrentExecutable(string command, string exe, bool matches)
+        {
+            Assert.Equal(matches, StartupManager.TargetsExecutable(command, exe));
         }
 
         private static void SetField(AutoClicker clicker, string name, object value) =>

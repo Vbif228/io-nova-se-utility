@@ -1,23 +1,41 @@
+$ErrorActionPreference = 'Stop'
+$driverPath = Join-Path $PSScriptRoot 'Original_Driver\hiddriver_1.dll'
+if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
+    $driverPath = Join-Path $PSScriptRoot 'MouseControl\hiddriver_1.dll'
+}
+if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
+    Write-Error "hiddriver_1.dll was not found in Original_Driver or MouseControl." -ErrorAction Continue
+    exit 1
+}
+
 $source = @"
 using System;
 using System.Runtime.InteropServices;
 
 public class NativeDriver {
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
+    [DllImport(@"$driverPath", CallingConvention = CallingConvention.StdCall)]
     public static extern void Set_VIDPID(int vid, int pid);
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
+    [DllImport(@"$driverPath", CallingConvention = CallingConvention.StdCall)]
     public static extern int Open_FeatureDevice();
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
+    [DllImport(@"$driverPath", CallingConvention = CallingConvention.StdCall)]
     public static extern int Close_FeatureDevice();
 
-    [DllImport("Original_Driver\\hiddriver_1.dll", CallingConvention = CallingConvention.StdCall)]
+    [DllImport(@"$driverPath", CallingConvention = CallingConvention.StdCall)]
     public static extern int SetFeature(IntPtr buffer, int length);
 }
 "@
 
 Add-Type -TypeDefinition $source
+
+function Confirm-ReportSent([int]$reportId, [int]$result) {
+    if ($result -eq 0) {
+        [void][NativeDriver]::Close_FeatureDevice()
+        Write-Error "Report $reportId failed. The mouse may have received only part of the reset." -ErrorAction Continue
+        exit 1
+    }
+}
 
 Write-Host "Trying wireless VID: 0x1D57, PID: 0xFA60..."
 [NativeDriver]::Set_VIDPID(0x1D57, 0xFA60)
@@ -41,9 +59,9 @@ $pRep12 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($rep12.Length)
 [System.Runtime.InteropServices.Marshal]::Copy($rep12, 0, $pRep12, $rep12.Length)
 $set12 = [NativeDriver]::SetFeature($pRep12, $rep12.Length)
 [System.Runtime.InteropServices.Marshal]::FreeHGlobal($pRep12)
-Write-Host "Report 12 sent! Result: $set12"
 
 Start-Sleep -Milliseconds 600
+Confirm-ReportSent 12 $set12
 
 Write-Host "Sending Clean Default Sensor Report (Report 4)..."
 [byte[]]$rep4 = New-Object byte[] 56
@@ -120,9 +138,9 @@ $pRep4 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($rep4.Length)
 [System.Runtime.InteropServices.Marshal]::Copy($rep4, 0, $pRep4, $rep4.Length)
 $set4 = [NativeDriver]::SetFeature($pRep4, $rep4.Length)
 [System.Runtime.InteropServices.Marshal]::FreeHGlobal($pRep4)
-Write-Host "Report 4 sent! Result: $set4"
 
 Start-Sleep -Milliseconds 300
+Confirm-ReportSent 4 $set4
 
 Write-Host "Sending 1000 Hz Polling Rate Report (Report 6)..."
 [byte[]]$rep6 = 0x06, 0x09, 0x01, 0x01, 0xFE, 0x00, 0x00, 0x00, 0x00
@@ -130,9 +148,9 @@ $pRep6 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($rep6.Length)
 [System.Runtime.InteropServices.Marshal]::Copy($rep6, 0, $pRep6, $rep6.Length)
 $set6 = [NativeDriver]::SetFeature($pRep6, $rep6.Length)
 [System.Runtime.InteropServices.Marshal]::FreeHGlobal($pRep6)
-Write-Host "Report 6 sent! Result: $set6"
 
 Start-Sleep -Milliseconds 300
+Confirm-ReportSent 6 $set6
 
 [NativeDriver]::Close_FeatureDevice()
 Write-Host "ALL FACTORY SETTINGS RESTORED SUCCESSFULLY!"

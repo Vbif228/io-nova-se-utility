@@ -1,4 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using MouseControl.Models;
 using MouseControl.Native;
 using MouseControl.Services;
@@ -624,7 +630,8 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings, () => { });
+            long now = StopwatchTicks(1000);
+            using var clicker = new AutoClicker(settings, () => { }, timestamp: () => now);
 
             var t = typeof(AutoClicker);
             var fLastDown = t.GetField("_lastPhysicalLmbDownTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -639,17 +646,17 @@ namespace MouseControl.Tests
                 System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
 
                 // Case 1: Long hold (150ms > 80ms) followed by quick chatter 2ms later
-                long now = Environment.TickCount64;
-                fLastDown.SetValue(clicker, now - 152);
-                fLastUp.SetValue(clicker, now - 2); // diffUp = 2ms, lastHoldDuration = 150ms
+
+                fLastDown.SetValue(clicker, now - StopwatchTicks(152));
+                fLastUp.SetValue(clicker, now - StopwatchTicks(2)); // diffUp = 2ms, lastHoldDuration = 150ms
 
                 IntPtr result = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONDOWN, pStruct })!;
                 Assert.Equal(IntPtr.Zero, result); // Must NOT be suppressed (return 0 / CallNextHookEx)
 
                 // Case 2: Short click (20ms < 80ms) followed by quick chatter 2ms later (< 10ms threshold)
-                now = Environment.TickCount64;
-                fLastDown.SetValue(clicker, now - 22);
-                fLastUp.SetValue(clicker, now - 2); // diffUp = 2ms, lastHoldDuration = 20ms
+
+                fLastDown.SetValue(clicker, now - StopwatchTicks(22));
+                fLastUp.SetValue(clicker, now - StopwatchTicks(2)); // diffUp = 2ms, lastHoldDuration = 20ms
 
                 // Reset _physicalLmbDown to false so debounce check activates
                 var fPhysDown = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -672,7 +679,8 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings, () => { });
+            long now = StopwatchTicks(1000);
+            using var clicker = new AutoClicker(settings, () => { }, timestamp: () => now);
 
             var t = typeof(AutoClicker);
             var fSuppressed = t.GetField("_lmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -687,9 +695,9 @@ namespace MouseControl.Tests
                 System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
 
                 // Scenario 1: Quick paired phantom UP (e.g. 3ms after suppressed phantom DOWN)
-                long now = Environment.TickCount64;
+
                 fSuppressed.SetValue(clicker, true);
-                fSuppressedTick.SetValue(clicker, now - 3);
+                fSuppressedTick.SetValue(clicker, now - StopwatchTicks(3));
                 fPhysDown.SetValue(clicker, false);
 
                 IntPtr resPaired = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONUP, pStruct })!;
@@ -697,9 +705,9 @@ namespace MouseControl.Tests
                 Assert.False((bool)fSuppressed.GetValue(clicker)!);
 
                 // Scenario 2: Final real UP after button was held down (e.g. 150ms after contact recovery DOWN)
-                now = Environment.TickCount64;
+
                 fSuppressed.SetValue(clicker, true);
-                fSuppressedTick.SetValue(clicker, now - 150);
+                fSuppressedTick.SetValue(clicker, now - StopwatchTicks(150));
                 fPhysDown.SetValue(clicker, true);
 
                 IntPtr resFinal = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_LBUTTONUP, pStruct })!;
@@ -721,7 +729,8 @@ namespace MouseControl.Tests
                 DebounceEnabled = true,
                 DebounceMs = 10
             };
-            using var clicker = new AutoClicker(settings, () => { });
+            long now = StopwatchTicks(1000);
+            using var clicker = new AutoClicker(settings, () => { }, timestamp: () => now);
 
             var t = typeof(AutoClicker);
             var fSuppressed = t.GetField("_rmbDownSuppressed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -736,9 +745,9 @@ namespace MouseControl.Tests
                 System.Runtime.InteropServices.Marshal.Copy(zero, 0, pStruct, 32);
 
                 // Quick paired phantom UP on RMB
-                long now = Environment.TickCount64;
+
                 fSuppressed.SetValue(clicker, true);
-                fSuppressedTick.SetValue(clicker, now - 4);
+                fSuppressedTick.SetValue(clicker, now - StopwatchTicks(4));
                 fPhysDown.SetValue(clicker, false);
 
                 IntPtr resPaired = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_RBUTTONUP, pStruct })!;
@@ -746,9 +755,9 @@ namespace MouseControl.Tests
                 Assert.False((bool)fSuppressed.GetValue(clicker)!);
 
                 // Final real UP on RMB
-                now = Environment.TickCount64;
+
                 fSuppressed.SetValue(clicker, true);
-                fSuppressedTick.SetValue(clicker, now - 120);
+                fSuppressedTick.SetValue(clicker, now - StopwatchTicks(120));
                 fPhysDown.SetValue(clicker, true);
 
                 IntPtr resFinal = (IntPtr)method.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_RBUTTONUP, pStruct })!;
@@ -795,44 +804,39 @@ namespace MouseControl.Tests
             Assert.True(hook != IntPtr.Zero, $"SetWindowsHookEx failed: error {err}, hMod was {hMod}");
         }
 
-        [Fact]
-        public void AutoClicker_EscapeKey_CancelsToggleState()
+        [Theory]
+        [InlineData(0xC0, 0u, 0)]
+        [InlineData(WinApi.VK_MBUTTON, WinApi.WM_MBUTTONDOWN, 0)]
+        [InlineData(WinApi.VK_XBUTTON1, WinApi.WM_XBUTTONDOWN, 1)]
+        [InlineData(WinApi.VK_XBUTTON2, WinApi.WM_XBUTTONDOWN, 2)]
+        public void AutoClicker_EscapeKey_CancelsToggleState(int vk, uint mouseDown, int button)
         {
-            var settings = new AppSettings
-            {
-                ClickerEnabled = true,
-                ClickerMode = "Toggle",
-                ClickerTriggerVk = 0xC0 // ~ / Ё
-            };
+            var settings = new AppSettings { ClickerMode = "Toggle", ClickerTriggerVk = vk };
             using var clicker = new AutoClicker(settings, () => { });
+            Assert.True(clicker.NeedsKeyboardHook);
 
-            var t = typeof(AutoClicker);
-            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var fPhys = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var methodKbd = t.GetMethod("KeyboardHookCallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-
-            // Turn on toggle
-            fToggle.SetValue(clicker, true);
-            fPhys.SetValue(clicker, true);
-            Assert.True((bool)fToggle.GetValue(clicker)!);
-
-            // Send Escape key press (VK_ESCAPE = 0x1B)
-            IntPtr pStruct = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
-            try
+            void PressTrigger()
             {
-                byte[] kbdData = new byte[32];
-                kbdData[0] = (byte)WinApi.VK_ESCAPE; // vkCode
-                System.Runtime.InteropServices.Marshal.Copy(kbdData, 0, pStruct, 32);
-
-                methodKbd.Invoke(clicker, new object[] { 0, (IntPtr)WinApi.WM_KEYDOWN, pStruct });
-
-                Assert.False((bool)fToggle.GetValue(clicker)!, "Escape key must immediately cancel active toggle state");
-                Assert.False((bool)fPhys.GetValue(clicker)!, "Escape key must clear physical trigger down");
+                if (mouseDown == 0) SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, vk);
+                else SendMouseHook(clicker, mouseDown, button: button);
             }
-            finally
-            {
-                System.Runtime.InteropServices.Marshal.FreeHGlobal(pStruct);
-            }
+
+            PressTrigger();
+            Assert.True(GetClickerField<bool>(clicker, "_toggleState"));
+            SendKeyboardHook(clicker, WinApi.WM_KEYUP, WinApi.VK_ESCAPE);
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, WinApi.VK_ESCAPE, WinApi.LLKHF_INJECTED);
+            Assert.True(GetClickerField<bool>(clicker, "_toggleState"));
+
+            SendKeyboardHook(clicker, WinApi.WM_SYSKEYDOWN, WinApi.VK_ESCAPE);
+            Assert.False(GetClickerField<bool>(clicker, "_toggleState"));
+            Assert.True(GetClickerField<bool>(clicker, "_physicalTriggerDown"));
+            PressTrigger();
+            Assert.False(GetClickerField<bool>(clicker, "_toggleState"));
+
+            if (mouseDown == 0) SendKeyboardHook(clicker, WinApi.WM_KEYUP, vk);
+            else SendMouseHook(clicker, mouseDown + 1, button: button);
+            PressTrigger();
+            Assert.True(GetClickerField<bool>(clicker, "_toggleState"));
         }
 
         [Fact]
@@ -884,61 +888,30 @@ namespace MouseControl.Tests
             }
         }
 
-        [Fact]
-        public void AutoClicker_HoldAndToggle_RequiresPhysicalLmbToShoot()
+        [Theory]
+        [InlineData("Hold")]
+        [InlineData("Toggle")]
+        public void AutoClicker_HoldAndToggle_RequiresPhysicalLmbToShoot(string mode)
         {
-            // Verify Hold Mode: requires BOTH trigger AND physical LMB
-            var holdSettings = new AppSettings
-            {
-                ClickerEnabled = true,
-                ClickerMode = "Hold",
-                ClickerTriggerVk = 0xC0
-            };
-            using var holdClicker = new AutoClicker(holdSettings, () => { });
+            var settings = new AppSettings { ClickerMode = mode };
+            using var clicker = new AutoClicker(settings, () => { }, _ => { }, _ => true);
+            SetClickerField(clicker, "_running", true);
 
-            var t = typeof(AutoClicker);
-            var fPhysTrigger = t.GetField("_physicalTriggerDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var fPhysLmb = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var fToggle = t.GetField("_toggleState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            Assert.False(clicker.ShouldClick());
+            SendMouseHook(clicker, WinApi.WM_LBUTTONUP);
 
-            // Scenario 1: Only trigger held (ё held, LMB not held) -> MUST NOT CLICK
-            fPhysTrigger.SetValue(holdClicker, true);
-            fPhysLmb.SetValue(holdClicker, false);
-            bool shouldClickHoldOnlyTrigger = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
-            Assert.False(shouldClickHoldOnlyTrigger, "Trigger alone must NOT trigger clicking without LMB");
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            Assert.False(clicker.ShouldClick());
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN, WinApi.LLMHF_INJECTED);
+            Assert.False(clicker.ShouldClick());
 
-            // Scenario 2: Both held (ё held + LMB held) -> MUST CLICK
-            fPhysTrigger.SetValue(holdClicker, true);
-            fPhysLmb.SetValue(holdClicker, true);
-            bool shouldClickHoldBoth = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
-            Assert.True(shouldClickHoldBoth, "Both trigger and LMB held simultaneously must click");
-
-            // Scenario 3: Only LMB held (ё released) -> MUST NOT CLICK
-            fPhysTrigger.SetValue(holdClicker, false);
-            fPhysLmb.SetValue(holdClicker, true);
-            bool shouldClickHoldOnlyLmb = (bool)fPhysTrigger.GetValue(holdClicker)! && (bool)fPhysLmb.GetValue(holdClicker)!;
-            Assert.False(shouldClickHoldOnlyLmb, "LMB alone must NOT trigger auto-clicking without trigger key");
-
-            // Verify Toggle Mode: requires toggle ON AND physical LMB
-            var toggleSettings = new AppSettings
-            {
-                ClickerEnabled = true,
-                ClickerMode = "Toggle",
-                ClickerTriggerVk = 0xC0
-            };
-            using var toggleClicker = new AutoClicker(toggleSettings, () => { });
-
-            // Scenario 4: Toggle armed, but LMB not pressed -> MUST NOT CLICK
-            fToggle.SetValue(toggleClicker, true);
-            fPhysLmb.SetValue(toggleClicker, false);
-            bool shouldClickToggleNoLmb = (bool)fToggle.GetValue(toggleClicker)! && (bool)fPhysLmb.GetValue(toggleClicker)!;
-            Assert.False(shouldClickToggleNoLmb, "Toggle ON without LMB must NOT click");
-
-            // Scenario 5: Toggle armed, and LMB pressed -> MUST CLICK
-            fToggle.SetValue(toggleClicker, true);
-            fPhysLmb.SetValue(toggleClicker, true);
-            bool shouldClickToggleWithLmb = (bool)fToggle.GetValue(toggleClicker)! && (bool)fPhysLmb.GetValue(toggleClicker)!;
-            Assert.True(shouldClickToggleWithLmb, "Toggle ON with LMB held must click");
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            Assert.True(clicker.ShouldClick());
+            SendKeyboardHook(clicker, WinApi.WM_KEYUP, settings.ClickerTriggerVk);
+            Assert.Equal(mode == "Toggle", clicker.ShouldClick());
+            SendMouseHook(clicker, WinApi.WM_LBUTTONUP);
+            Assert.False(clicker.ShouldClick());
         }
 
         [Fact]
@@ -992,66 +965,274 @@ namespace MouseControl.Tests
         [Fact]
         public void AutoClicker_RaceCondition_PreservesPhysicalLmbDownWithin80ms()
         {
-            var settings = new AppSettings
-            {
-                ClickerEnabled = true
-            };
+            var settings = new AppSettings { ClickerMode = "Toggle" };
+            long now = StopwatchTicks(1000);
+            using var clicker = new AutoClicker(settings, () => { }, _ => { }, _ => false, () => now);
+            SetClickerField(clicker, "_running", true);
+
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            now += StopwatchTicks(80);
+            Assert.True(clicker.ShouldClick());
+
+            now += StopwatchTicks(1);
+            Assert.False(clicker.ShouldClick());
+            Assert.False(GetClickerField<bool>(clicker, "_physicalLmbDown"));
+        }
+
+        [Theory]
+        [InlineData(WinApi.VK_MBUTTON, WinApi.WM_MBUTTONDOWN, 0)]
+        [InlineData(WinApi.VK_XBUTTON1, WinApi.WM_XBUTTONDOWN, 1)]
+        [InlineData(WinApi.VK_XBUTTON2, WinApi.WM_XBUTTONDOWN, 2)]
+        public void AutoClicker_RecoversMouseTriggerAfterLostUp(int vk, uint down, int button)
+        {
+            long now = StopwatchTicks(1000);
+            var settings = new AppSettings { ClickerTriggerVk = vk };
+            using var clicker = new AutoClicker(settings, () => { }, _ => { },
+                key => key == WinApi.VK_LBUTTON, () => now);
+            SetClickerField(clicker, "_running", true);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            SendMouseHook(clicker, down, button: button);
+
+            now += StopwatchTicks(79);
+            Assert.True(clicker.ShouldClick());
+            now += StopwatchTicks(2);
+            Assert.False(clicker.ShouldClick());
+            Assert.False(GetClickerField<bool>(clicker, "_physicalTriggerDown"));
+        }
+
+        [Fact]
+        public void AutoClicker_PhysicalExtendedKeyIsAcceptedAndInjectedKeyIsIgnored()
+        {
+            Assert.Equal(0x10u, WinApi.LLKHF_INJECTED);
+            var settings = new AppSettings { ClickerMode = "Toggle", ClickerTriggerVk = 0xA3 };
             using var clicker = new AutoClicker(settings, () => { });
 
-            var t = typeof(AutoClicker);
-            var fPhysLmb = t.GetField("_physicalLmbDown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            var fLastDown = t.GetField("_lastPhysicalLmbDownTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk, 0x11);
+            Assert.False(GetClickerField<bool>(clicker, "_toggleState"));
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk, 0x01);
+            Assert.True(GetClickerField<bool>(clicker, "_toggleState"));
+            SendKeyboardHook(clicker, WinApi.WM_KEYUP, settings.ClickerTriggerVk, 0x11);
+            Assert.True(GetClickerField<bool>(clicker, "_physicalTriggerDown"));
+            SendKeyboardHook(clicker, WinApi.WM_KEYUP, settings.ClickerTriggerVk, 0x01);
+            Assert.False(GetClickerField<bool>(clicker, "_physicalTriggerDown"));
+        }
 
-            // Scenario 1: Down was received 10ms ago (< 80ms) and GetAsyncKeyState returns false (race window)
-            // _physicalLmbDown must NOT be cleared.
-            long now = Environment.TickCount64;
-            fPhysLmb.SetValue(clicker, true);
-            fLastDown.SetValue(clicker, now - 10);
+        [Fact]
+        public void AutoClicker_FiveClicksWithoutInjectedEventsStopsAndRequestsHookReset()
+        {
+            var settings = new AppSettings { ClickerMode = "Toggle" };
+            var sent = new List<uint>();
+            using var clicker = new AutoClicker(settings, () => { }, sent.Add, _ => true);
+            SetClickerField(clicker, "_running", true);
+            SetClickerField(clicker, "_isClicking", true);
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
 
-            // Simulate race condition check logic from ClickerLoop
-            bool asyncLmb = false;
-            long lastDownTick = (long)fLastDown.GetValue(clicker)!;
-            if (asyncLmb)
+            for (int i = 0; i < 4; i++) clicker.CheckMouseHookDelivery();
+            SendMouseHook(clicker, WinApi.WM_LBUTTONUP, WinApi.LLMHF_INJECTED);
+            clicker.CheckMouseHookDelivery();
+            Assert.True(clicker.ShouldClick());
+
+            for (int i = 0; i < 4; i++) clicker.CheckMouseHookDelivery();
+            Assert.True(clicker.IsClicking);
+            Assert.False(GetClickerField<bool>(clicker, "_mouseHookNeedsReset"));
+            SetClickerField(clicker, "_isButtonDown", true);
+
+            clicker.CheckMouseHookDelivery();
+            Assert.False(clicker.IsClicking);
+            Assert.False(GetClickerField<bool>(clicker, "_physicalLmbDown"));
+            Assert.False(GetClickerField<bool>(clicker, "_toggleState"));
+            Assert.True(GetClickerField<bool>(clicker, "_mouseHookNeedsReset"));
+            Assert.Equal(new[] { WinApi.MOUSEEVENTF_LEFTUP }, sent);
+        }
+
+        [Fact]
+        public void AutoClicker_RejectsClicksWhenNativeMouseHookIsMissing()
+        {
+            var settings = new AppSettings { ClickerMode = "Toggle" };
+            using var clicker = new AutoClicker(settings, () => { }, isKeyDown: _ => true);
+            SetClickerField(clicker, "_running", true);
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            Assert.False(clicker.ShouldClick());
+        }
+
+        [Theory]
+        [InlineData(WinApi.WM_LBUTTONDOWN, WinApi.WM_LBUTTONUP)]
+        [InlineData(WinApi.WM_RBUTTONDOWN, WinApi.WM_RBUTTONUP)]
+        public void AutoClicker_DebounceUsesStopwatchTicksAndPreservesFinalUp(uint down, uint up)
+        {
+            long now = StopwatchTicks(1000);
+            var settings = new AppSettings { DebounceEnabled = true, DebounceMs = 5 };
+            using var clicker = new AutoClicker(settings, () => { }, timestamp: () => now);
+
+            Assert.Equal(IntPtr.Zero, SendMouseHook(clicker, down));
+            now += StopwatchTicks(20);
+            Assert.Equal(IntPtr.Zero, SendMouseHook(clicker, up));
+            now += StopwatchTicks(4.5);
+            Assert.Equal(new IntPtr(1), SendMouseHook(clicker, down));
+            now += StopwatchTicks(9);
+            Assert.Equal(new IntPtr(1), SendMouseHook(clicker, up));
+
+            now += StopwatchTicks(1);
+            Assert.Equal(IntPtr.Zero, SendMouseHook(clicker, down));
+            now += StopwatchTicks(20);
+            Assert.Equal(IntPtr.Zero, SendMouseHook(clicker, up));
+            now += StopwatchTicks(4.5);
+            Assert.Equal(new IntPtr(1), SendMouseHook(clicker, down));
+            now += StopwatchTicks(120);
+            Assert.Equal(IntPtr.Zero, SendMouseHook(clicker, up));
+        }
+
+        [Theory]
+        [InlineData(false, 2L, 2L)]
+        [InlineData(true, 1L, 0L)]
+        public async Task AutoClicker_PublishesChangesThatArriveDuringDispatch(bool reset, long total, long session)
+        {
+            using var firstDispatch = new ManualResetEventSlim();
+            using var resumeDispatch = new ManualResetEventSlim();
+            var latest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var clicker = new AutoClicker(new AppSettings(), () => { });
+            int calls = 0;
+
+            clicker.ClicksChanged += (totalLmb, _, sessionLmb, _) =>
             {
-                fPhysLmb.SetValue(clicker, true);
-            }
-            else if (Environment.TickCount64 - lastDownTick > 80)
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    firstDispatch.Set();
+                    resumeDispatch.Wait(5000);
+                }
+                if (totalLmb == total && sessionLmb == session)
+                    latest.TrySetResult(true);
+            };
+
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            try
             {
-                fPhysLmb.SetValue(clicker, false);
+                Assert.True(firstDispatch.Wait(3000));
+                if (reset) clicker.ResetSessionClicks();
+                else
+                {
+                    SendMouseHook(clicker, WinApi.WM_LBUTTONUP);
+                    SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+                }
+                Assert.Equal(1, Volatile.Read(ref calls));
             }
+            finally { resumeDispatch.Set(); }
 
-            Assert.True((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown must be preserved during initial 80ms race window");
+            Assert.True(await latest.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(2, Volatile.Read(ref calls));
+        }
 
-            // Scenario 2: Down was received 150ms ago (> 80ms) and GetAsyncKeyState is false (actual unsticking needed)
-            // _physicalLmbDown must be cleared.
-            fPhysLmb.SetValue(clicker, true);
-            fLastDown.SetValue(clicker, now - 150);
-            lastDownTick = (long)fLastDown.GetValue(clicker)!;
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AutoClicker_AtOneCpsStopsDuringUpInterval(bool releaseTrigger)
+        {
+            using var clickSent = new ManualResetEventSlim();
+            using var stopped = new ManualResetEventSlim();
+            var settings = new AppSettings { ClickerCps = 1 };
+            using var clicker = new AutoClicker(settings, () => { }, _ => { }, _ => true);
+            clicker.ClickPerformed += () => clickSent.Set();
+            clicker.StateChanged += active => { if (!active) stopped.Set(); };
+            clicker.Start();
 
-            if (asyncLmb)
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            Assert.True(clickSent.Wait(3000));
+            Assert.True(clicker.IsClicking);
+            if (releaseTrigger) SendKeyboardHook(clicker, WinApi.WM_KEYUP, settings.ClickerTriggerVk);
+            else SendMouseHook(clicker, WinApi.WM_LBUTTONUP);
+
+            Assert.True(stopped.Wait(450));
+            Assert.False(clicker.IsClicking);
+        }
+
+        [Fact]
+        public void AutoClicker_SyntheticUpDoesNotEndPhysicalHold()
+        {
+            long now = StopwatchTicks(1000);
+            using var secondClick = new ManualResetEventSlim();
+            int releases = 0;
+            var settings = new AppSettings { ClickerMode = "Toggle", ClickerCps = 60 };
+            using var clicker = new AutoClicker(settings, () => { }, flags =>
             {
-                fPhysLmb.SetValue(clicker, true);
-            }
-            else if (Environment.TickCount64 - lastDownTick > 80)
-            {
-                fPhysLmb.SetValue(clicker, false);
-            }
+                if (flags != WinApi.MOUSEEVENTF_LEFTUP) return;
+                Interlocked.Add(ref now, StopwatchTicks(150));
+                if (Interlocked.Increment(ref releases) == 2) secondClick.Set();
+            }, _ => false, () => Interlocked.Read(ref now));
+            clicker.Start();
 
-            Assert.False((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown should be cleared after 80ms if asyncLmb is false");
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            Assert.True(secondClick.Wait(3000));
+            SendMouseHook(clicker, WinApi.WM_LBUTTONUP);
+            Assert.True(SpinWait.SpinUntil(() => !clicker.IsClicking, 450));
+        }
 
-            // Scenario 3: Physical LMB is active (asyncLmb == true), even if initially false
-            asyncLmb = true;
-            fPhysLmb.SetValue(clicker, false);
-            if (asyncLmb)
+        [Fact]
+        public async Task AutoClicker_DisposeReturnsWhenClickThreadIsBlocked()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            using var released = new ManualResetEventSlim();
+            var settings = new AppSettings();
+            using var clicker = new AutoClicker(settings, () => { }, flags =>
             {
-                fPhysLmb.SetValue(clicker, true);
-            }
-            else if (Environment.TickCount64 - lastDownTick > 80)
-            {
-                fPhysLmb.SetValue(clicker, false);
-            }
+                if (flags == WinApi.MOUSEEVENTF_LEFTDOWN)
+                {
+                    entered.Set();
+                    resume.Wait(5000);
+                }
+                else released.Set();
+            }, _ => true);
+            clicker.Start();
 
-            Assert.True((bool)fPhysLmb.GetValue(clicker)!, "_physicalLmbDown must be set to true when asyncLmb is true");
+            SendKeyboardHook(clicker, WinApi.WM_KEYDOWN, settings.ClickerTriggerVk);
+            SendMouseHook(clicker, WinApi.WM_LBUTTONDOWN);
+            try
+            {
+                Assert.True(entered.Wait(3000));
+                await Task.Run(clicker.Dispose).WaitAsync(TimeSpan.FromSeconds(4));
+                Assert.True(GetClickerField<Thread>(clicker, "_clickThread").IsAlive);
+            }
+            finally { resume.Set(); }
+            Assert.True(released.Wait(3000));
+            Assert.True(GetClickerField<Thread>(clicker, "_clickThread").Join(3000));
+        }
+
+        private static long StopwatchTicks(double milliseconds) =>
+            (long)(milliseconds * Stopwatch.Frequency / 1000);
+
+        private static T GetClickerField<T>(AutoClicker clicker, string name) =>
+            (T)typeof(AutoClicker).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(clicker)!;
+
+        private static void SetClickerField(AutoClicker clicker, string name, object value) =>
+            typeof(AutoClicker).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(clicker, value);
+
+        private static IntPtr SendMouseHook(AutoClicker clicker, uint message, uint flags = 0, int button = 0) =>
+            SendHook(clicker, "MouseHookCallback", message, 0, button << 16, (int)flags);
+
+        private static void SendKeyboardHook(AutoClicker clicker, uint message, int vk, uint flags = 0) =>
+            SendHook(clicker, "KeyboardHookCallback", message, vk, (int)flags, 0);
+
+        private static IntPtr SendHook(AutoClicker clicker, string name, uint message, int vk, int data, int mouseFlags)
+        {
+            IntPtr payload = Marshal.AllocHGlobal(32);
+            try
+            {
+                Marshal.Copy(new byte[32], 0, payload, 32);
+                Marshal.WriteInt32(payload, 0, vk);
+                Marshal.WriteInt32(payload, 8, data);
+                Marshal.WriteInt32(payload, 12, mouseFlags);
+                var callback = typeof(AutoClicker).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
+                return (IntPtr)callback.Invoke(clicker, new object[] { 0, (IntPtr)message, payload })!;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(payload);
+            }
         }
     }
 }

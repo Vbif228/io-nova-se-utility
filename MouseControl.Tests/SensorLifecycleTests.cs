@@ -91,6 +91,50 @@ namespace MouseControl.Tests
         }
 
         [Fact]
+        public async Task Dispose_TimesOutWhenPumpCannotExit()
+        {
+            using var release = new ManualResetEventSlim(false);
+            using var transport = new FakeTransport();
+            using var driver = transport.CreateDriver();
+            var pump = new Thread(() => release.Wait()) { IsBackground = true };
+            const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(MouseDriver).GetField("_pumpThread", fields)!.SetValue(driver, pump);
+            var featureDelegate = typeof(MouseDriver).GetField("_setFeature", fields)!;
+            pump.Start();
+            try
+            {
+                await Task.Run(driver.Dispose).WaitAsync(TimeSpan.FromSeconds(4));
+                Assert.True(pump.IsAlive);
+                Assert.NotNull(featureDelegate.GetValue(driver));
+                Assert.False(driver.SendFactoryReset());
+            }
+            finally
+            {
+                release.Set();
+                pump.Join();
+            }
+        }
+
+        [Theory]
+        [InlineData(false, 4, SensorApplyStatus.FailedBeforeWrite, new[] { 4 })]
+        [InlineData(false, 6, SensorApplyStatus.PartialFailure, new[] { 4, 6 })]
+        [InlineData(true, 12, SensorApplyStatus.FailedBeforeWrite, new[] { 12 })]
+        [InlineData(true, 4, SensorApplyStatus.PartialFailure, new[] { 12, 4 })]
+        [InlineData(true, 6, SensorApplyStatus.PartialFailure, new[] { 12, 4, 6 })]
+        public void Configuration_ClassifiesFailuresByReportsWritten(bool reset, int failedReport,
+            SensorApplyStatus expected, int[] reports)
+        {
+            using var transport = new FakeTransport { FailedReport = failedReport };
+            transport.Release.Set();
+            using var driver = transport.CreateDriver();
+
+            var status = reset ? driver.SendFactoryResetDetailed() : driver.SendSensorConfigurationDetailed(new AppSettings());
+            Assert.Equal(expected, status);
+            Assert.Equal(reports, transport.Reports.ConvertAll(report => (int)report[0]));
+            Assert.Equal(1, transport.Closes);
+        }
+
+        [Fact]
         public async Task Dispose_WaitsForMonitorThreadBeyondOldTimeout()
         {
             using var release = new ManualResetEventSlim(false);
@@ -126,6 +170,7 @@ namespace MouseControl.Tests
             public readonly ManualResetEventSlim Release = new(false);
             public readonly List<byte[]> Reports = new();
             public int Closes;
+            public int FailedReport;
 
             public MouseDriver CreateDriver()
             {
@@ -157,7 +202,7 @@ namespace MouseControl.Tests
                     Entered.Set();
                     if (!Release.Wait(5000)) throw new TimeoutException();
                 }
-                return 1;
+                return report[0] == FailedReport ? 0 : 1;
             }
 
             public void Dispose()
