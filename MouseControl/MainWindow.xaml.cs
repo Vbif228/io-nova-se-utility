@@ -160,6 +160,9 @@ namespace MouseControl
         private int _currentDisplayPercent = 0;
         private Brush? _currentBatteryBrush = null;
         private double _currentLifespanPct = 0;
+        private bool _isMouseConnected = false;
+        private bool _isMouseCharging = false;
+        private bool _isMouseWired = false;
 
         private void ProgTrackGrid_SizeChanged(object sender, SizeChangedEventArgs e)
         {
@@ -227,6 +230,10 @@ namespace MouseControl
 
         public void UpdateBatteryDisplay(int percentage, bool isCharging, bool isConnected, bool isWired)
         {
+            _isMouseConnected = isConnected;
+            _isMouseCharging = isCharging;
+            _isMouseWired = isWired;
+
             if (!isConnected)
             {
                 TxtBatteryPercent.Text = "--%";
@@ -240,6 +247,8 @@ namespace MouseControl
                 TxtConnectionTitle.Text = "Мышь отключена или в режиме сна";
                 TxtBatteryModeDesc.Text = "Пошевелите мышь или проверьте подключение";
                 SetBatteryFill(0, mutedBrush);
+                UpdateRailBatteryStatus("Сон / отключена", mutedBrush);
+                UpdateMouseSilhouetteLed();
                 return;
             }
 
@@ -258,6 +267,8 @@ namespace MouseControl
                     ? "Питание по USB есть. Свежий процент заряда неизвестен."
                     : "Мышь давно не сообщала заряд. Ждём нового показания.";
                 SetBatteryFill(0, muted);
+                UpdateRailBatteryStatus(isWired ? "USB · нет данных" : "Нет данных", muted);
+                UpdateMouseSilhouetteLed();
                 return;
             }
 
@@ -278,6 +289,7 @@ namespace MouseControl
                         ? "Проводной режим · Определение уровня заряда..."
                         : "2.4G / Зарядка · Определение уровня заряда...";
                     SetBatteryFill(0, statusBrush);
+                    UpdateRailBatteryStatus(isWired ? "USB · опрос..." : "Зарядка · опрос...", statusBrush);
                 }
                 else
                 {
@@ -289,7 +301,9 @@ namespace MouseControl
                     TxtBatteryStatusSmall.Foreground = statusBrush;
                     IconBadgeDot.Fill = statusBrush;
                     SetBatteryFill(0, statusBrush);
+                    UpdateRailBatteryStatus("2.4G · опрос...", statusBrush);
                 }
+                UpdateMouseSilhouetteLed();
                 return;
             }
 
@@ -310,6 +324,7 @@ namespace MouseControl
                     ? "Проводной режим · Питание по USB"
                     : "Беспроводной 2.4G · Зарядка по кабелю";
                 SetBatteryFill(displayPercent, okBrush);
+                UpdateRailBatteryStatus($"{displayPercent}% · {(isWired ? "USB" : "Зарядка")}", okBrush);
             }
             else
             {
@@ -328,6 +343,7 @@ namespace MouseControl
                     TxtBatteryStatusSmall.Foreground = okBrush;
                     IconBadgeDot.Fill = okBrush;
                     SetBatteryFill(displayPercent, okBrush);
+                    UpdateRailBatteryStatus($"{displayPercent}% · 2.4G", okBrush);
                 }
                 else if (displayPercent > _settings.BatteryWarningThreshold2)
                 {
@@ -336,6 +352,7 @@ namespace MouseControl
                     TxtBatteryStatusSmall.Foreground = warnBrush;
                     IconBadgeDot.Fill = warnBrush;
                     SetBatteryFill(displayPercent, warnBrush);
+                    UpdateRailBatteryStatus($"{displayPercent}% · 2.4G", warnBrush);
                 }
                 else
                 {
@@ -344,8 +361,38 @@ namespace MouseControl
                     TxtBatteryStatusSmall.Foreground = errBrush;
                     IconBadgeDot.Fill = errBrush;
                     SetBatteryFill(displayPercent, errBrush);
+                    UpdateRailBatteryStatus($"{displayPercent}% · 2.4G", errBrush);
                 }
             }
+
+            UpdateMouseSilhouetteLed();
+        }
+
+        private void UpdateRailBatteryStatus(string label, Brush dotBrush)
+        {
+            if (TxtRailBattery != null) TxtRailBattery.Text = label;
+            if (IconRailDot != null) IconRailDot.Fill = dotBrush;
+        }
+
+        private void UpdateMouseSilhouetteLed()
+        {
+            if (MouseSilhouetteLed == null) return;
+            if (!_isMouseConnected)
+            {
+                MouseSilhouetteLed.Fill = (Brush)FindResource("TextMutedBrush");
+                MouseSilhouetteLed.Opacity = 0.4;
+                return;
+            }
+
+            MouseSilhouetteLed.Opacity = 1.0;
+            if (_isMouseCharging || _isMouseWired)
+            {
+                MouseSilhouetteLed.Fill = (Brush)FindResource("StatusOkBrush");
+                return;
+            }
+
+            int activeStage = Math.Clamp(_settings.SensorActiveDpiStage, 1, 6);
+            MouseSilhouetteLed.Fill = CreateStageBrush(_settings, activeStage - 1);
         }
 
         private static string FormatHours(int hours)
@@ -483,32 +530,22 @@ namespace MouseControl
             PanelSettings.Visibility = Visibility.Collapsed;
 
             panelToShow.Visibility = Visibility.Visible;
+            if (TxtPageTitle != null)
+            {
+                TxtPageTitle.Text = tabBtn == TabBtnBattery ? "Батарея и ресурс"
+                    : tabBtn == TabBtnSensor ? "Сенсор и DPI"
+                    : tabBtn == TabBtnClicker ? "Автокликер"
+                    : "Настройки";
+            }
             UpdateTabButtonsVisual();
         }
 
         private void UpdateTabButtonsVisual()
         {
-            void ApplyTabStyle(Button btn, bool isSelected)
-            {
-                btn.Background = Brushes.Transparent;
-                if (isSelected)
-                {
-                    btn.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
-                    btn.SetResourceReference(BorderBrushProperty, "AccentHighlightBrush");
-                    btn.FontWeight = FontWeights.SemiBold;
-                }
-                else
-                {
-                    btn.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
-                    btn.BorderBrush = Brushes.Transparent;
-                    btn.FontWeight = FontWeights.Medium;
-                }
-            }
-
-            ApplyTabStyle(TabBtnBattery, _activeTabButton == TabBtnBattery);
-            ApplyTabStyle(TabBtnSensor, _activeTabButton == TabBtnSensor);
-            ApplyTabStyle(TabBtnClicker, _activeTabButton == TabBtnClicker);
-            ApplyTabStyle(TabBtnSettings, _activeTabButton == TabBtnSettings);
+            TabBtnBattery.Tag = _activeTabButton == TabBtnBattery ? "Active" : "Inactive";
+            TabBtnSensor.Tag = _activeTabButton == TabBtnSensor ? "Active" : "Inactive";
+            TabBtnClicker.Tag = _activeTabButton == TabBtnClicker ? "Active" : "Inactive";
+            TabBtnSettings.Tag = _activeTabButton == TabBtnSettings ? "Active" : "Inactive";
         }
 
         // Settings change handlers
@@ -877,16 +914,35 @@ namespace MouseControl
 
             int activeStage = Math.Clamp(_settings.SensorActiveDpiStage, 1, 6);
             int activeDpi = _settings.SensorDpiStages[activeStage - 1];
-            TxtActiveDpiSummary.Text = $"Ступень {activeStage}: {activeDpi} DPI";
+            TxtActiveDpiSummary.Text = $"Ступень {activeStage} · {activeDpi} DPI";
+            if (DotActiveSummary != null) DotActiveSummary.Fill = CreateStageBrush(_settings, activeStage - 1);
+            if (TxtRailDpi != null) TxtRailDpi.Text = $"{activeDpi} DPI · Ступень {activeStage}";
+            UpdateMouseSilhouetteLed();
 
             int selStage = Math.Clamp(_selectedDpiStage, 1, 6);
             int currentVal = draft.SensorDpiStages[selStage - 1];
-            TxtSelectedStageTitle.Text = $"Настройка ступени {selStage}:";
+            TxtSelectedStageTitle.Text = $"Настройка ступени {selStage}";
             TxtCurrentStageDpiVal.Text = $"{currentVal} DPI";
 
             _isUpdatingDpiUi = true;
             SliderDpi.Value = currentVal;
             _isUpdatingDpiUi = false;
+
+            UpdatePresetChipsVisual(currentVal);
+        }
+
+        private void UpdatePresetChipsVisual(int currentDpi)
+        {
+            if (GridDpiPresets == null) return;
+            var normalStyle = (Style)FindResource("DpiPresetChipStyle");
+            var activeStyle = (Style)FindResource("DpiPresetChipActiveStyle");
+            foreach (var child in GridDpiPresets.Children)
+            {
+                if (child is Button btn && btn.Tag != null && int.TryParse(btn.Tag.ToString(), out int presetDpi))
+                {
+                    btn.Style = presetDpi == currentDpi ? activeStyle : normalStyle;
+                }
+            }
         }
 
         private static Brush CreateStageBrush(AppSettings draft, int index)
@@ -939,6 +995,7 @@ namespace MouseControl
                 case 6: TxtStageDpi6.Text = dpi.ToString(); break;
             }
 
+            UpdatePresetChipsVisual(dpi);
             UpdateSensorDraftStatus();
         }
 

@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Mouse Control"
         Icon="app.ico"
-        Width="680" Height="640"
-        MinWidth="660" MinHeight="600"
+        Width="820" Height="542"
+        MinWidth="800" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -15,847 +15,1049 @@
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True">
 
-    <Border Background="{DynamicResource WindowBackgroundBrush}"
-            BorderBrush="{DynamicResource CardBorderBrush}"
-            BorderThickness="1"
-            CornerRadius="10"
-            ClipToBounds="True">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="46" /> <!-- Title Bar -->
-                <RowDefinition Height="Auto" /> <!-- Tab Strip -->
-                <RowDefinition Height="*" /> <!-- Active Tab Content -->
-            </Grid.RowDefinitions>
+    <Grid Margin="14">
+        <!-- Ambient Window Elevation Shadow (sibling layer preserves sharp ClearType text) -->
+        <Border CornerRadius="12"
+                Background="{DynamicResource WindowBackgroundBrush}"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="4" Direction="270" Opacity="0.24" Color="#000000" />
+            </Border.Effect>
+        </Border>
 
-            <!-- Draggable Minimal Title Bar -->
-            <Border Grid.Row="0"
-                    Background="{DynamicResource WindowBackgroundBrush}"
-                    MouseDown="TitleBar_MouseDown">
-                <Grid Margin="20,0,12,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+        <!-- Main Window Shell -->
+        <Border Background="{DynamicResource WindowBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="196" /> <!-- Left Navigation Rail -->
+                    <ColumnDefinition Width="*" />   <!-- Active Workspace -->
+                </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Canvas Width="14" Height="18" Margin="0,0,10,0" VerticalAlignment="Center">
-                            <Rectangle Width="12" Height="16" Canvas.Left="1" Canvas.Top="1"
-                                       RadiusX="6" RadiusY="6"
-                                       Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.5" Fill="Transparent" />
-                            <Line X1="7" Y1="4" X2="7" Y2="7.5"
-                                  Stroke="{DynamicResource AccentHighlightBrush}" StrokeThickness="1.5"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                        </Canvas>
-                        <TextBlock Text="Mouse Control"
-                                   FontSize="13.5" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="IO Nova SE · 1.1.5"
-                                   FontSize="12"
-                                   Margin="10,0,0,0"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                <!-- LEFT NAVIGATION RAIL -->
+                <Border Grid.Column="0"
+                        Background="{DynamicResource RailBackgroundBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="0,0,1,0"
+                        CornerRadius="11,0,0,11">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /> <!-- Brand Header -->
+                            <RowDefinition Height="*" />    <!-- Nav Items -->
+                            <RowDefinition Height="Auto" /> <!-- Live Telemetry + Theme -->
+                        </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="BtnThemeToggle"
-                                Style="{StaticResource WindowControlButtonStyle}"
-                                ToolTip="Переключить тему"
-                                Click="BtnThemeToggle_Click">
-                            <Grid Width="14" Height="14">
-                                <Path x:Name="IconThemeMoon"
-                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="1.4"
-                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                      Stretch="Uniform"
-                                      Data="M11.5,8.2 A5.2,5.2 0 1,1 5.8,2.5 A4.1,4.1 0 0,0 11.5,8.2 Z" />
-                                <Path x:Name="IconThemeSun"
-                                      Visibility="Collapsed"
-                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="1.4"
-                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                      Stretch="Uniform"
-                                      Data="M7,4.2 A2.8,2.8 0 1,0 7,9.8 A2.8,2.8 0 1,0 7,4.2 M7,1 L7,2.4 M7,11.6 L7,13 M1,7 L2.4,7 M11.6,7 L13,7 M2.8,2.8 L3.8,3.8 M10.2,10.2 L11.2,11.2 M11.2,2.8 L10.2,3.8 M3.8,10.2 L2.8,11.2" />
-                            </Grid>
-                        </Button>
+                        <!-- Draggable Brand Block -->
+                        <Border Grid.Row="0"
+                                Background="Transparent"
+                                Padding="16,18,14,16"
+                                MouseDown="TitleBar_MouseDown">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="30" Height="30"
+                                        CornerRadius="7"
+                                        Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        Margin="0,0,10,0">
+                                    <Canvas Width="12" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Rectangle Width="10" Height="14" Canvas.Left="1" Canvas.Top="1"
+                                                   RadiusX="5" RadiusY="5"
+                                                   Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.4" Fill="Transparent" />
+                                        <Line X1="6" Y1="3.8" X2="6" Y2="6.8"
+                                              Stroke="{DynamicResource AccentHighlightBrush}" StrokeThickness="1.5"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Canvas>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Mouse Control"
+                                               FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock Text="IO Nova SE"
+                                               FontSize="11"
+                                               Margin="0,1,0,0"
+                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
 
-                        <Button Style="{StaticResource WindowControlButtonStyle}"
-                                Margin="2,0,2,0"
-                                ToolTip="Свернуть"
-                                Click="BtnMinimize_Click">
-                            <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.4"
-                                  Width="10" Height="10"
-                                  Data="M0,5 L10,5" />
-                        </Button>
+                        <!-- Navigation Buttons -->
+                        <StackPanel Grid.Row="1" Margin="10,4,10,0">
+                            <Button x:Name="TabBtnBattery"
+                                    Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="Active"
+                                    Margin="0,0,0,4"
+                                    Click="TabBtnBattery_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Canvas Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Rectangle Canvas.Left="1" Canvas.Top="4" Width="11.5" Height="8" RadiusX="2" RadiusY="2"
+                                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   StrokeThickness="1.4" Fill="Transparent" />
+                                        <Line X1="14.5" Y1="6.5" X2="14.5" Y2="9.5"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Rectangle Canvas.Left="3.5" Canvas.Top="6.2" Width="5" Height="3.6" RadiusX="0.8" RadiusY="0.8"
+                                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    </Canvas>
+                                    <TextBlock Text="Батарея" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
 
-                        <Button Style="{StaticResource WindowCloseButtonStyle}"
-                                ToolTip="Закрыть"
-                                Click="BtnClose_Click">
-                            <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.4"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Width="10" Height="10"
-                                  Data="M1,1 L9,9 M9,1 L1,9" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </Border>
+                            <Button x:Name="TabBtnSensor"
+                                    Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="Inactive"
+                                    Margin="0,0,0,4"
+                                    Click="TabBtnSensor_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Canvas Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Ellipse Canvas.Left="3" Canvas.Top="3" Width="10" Height="10"
+                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                 StrokeThickness="1.4" Fill="Transparent" />
+                                        <Line X1="8" Y1="1" X2="8" Y2="3.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="8" Y1="12.5" X2="8" Y2="15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="1" Y1="8" X2="3.5" Y2="8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="12.5" Y1="8" X2="15" Y2="8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Ellipse Canvas.Left="6.7" Canvas.Top="6.7" Width="2.6" Height="2.6"
+                                                 Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    </Canvas>
+                                    <TextBlock Text="Сенсор и DPI" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
 
-            <!-- Clean Underline Navigation Strip -->
-            <Border Grid.Row="1"
-                    Background="{DynamicResource WindowBackgroundBrush}"
-                    BorderBrush="{DynamicResource CardBorderBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="20,0,20,0">
-                <StackPanel Orientation="Horizontal">
-                    <Button x:Name="TabBtnBattery"
-                            Style="{StaticResource TabButtonStyle}"
-                            Margin="0,0,8,0"
-                            Click="TabBtnBattery_Click"
-                            Content="Батарея" />
-                    <Button x:Name="TabBtnSensor"
-                            Style="{StaticResource TabButtonStyle}"
-                            Margin="0,0,8,0"
-                            Click="TabBtnSensor_Click"
-                            Content="Сенсор и DPI" />
-                    <Button x:Name="TabBtnClicker"
-                            Style="{StaticResource TabButtonStyle}"
-                            Margin="0,0,8,0"
-                            Click="TabBtnClicker_Click"
-                            Content="Автокликер" />
-                    <Button x:Name="TabBtnSettings"
-                            Style="{StaticResource TabButtonStyle}"
-                            Click="TabBtnSettings_Click"
-                            Content="Настройки" />
-                </StackPanel>
-            </Border>
+                            <Button x:Name="TabBtnClicker"
+                                    Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="Inactive"
+                                    Margin="0,0,0,4"
+                                    Click="TabBtnClicker_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Width="15" Height="15" Margin="0.5,0,10.5,0"
+                                          Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.5"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Fill="Transparent"
+                                          Data="M9,1.5 L3,9 L7.5,9 L6.5,14.5 L13,7 L8.5,7 Z" />
+                                    <TextBlock Text="Автокликер" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
 
-            <!-- Active Tab Content -->
-            <Grid Grid.Row="2" Margin="20,18,20,18">
+                            <Button x:Name="TabBtnSettings"
+                                    Style="{StaticResource SidebarNavButtonStyle}"
+                                    Tag="Inactive"
+                                    Click="TabBtnSettings_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Canvas Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Line X1="2" Y1="4.5" X2="14" Y2="4.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Ellipse Canvas.Left="9.2" Canvas.Top="2.5" Width="4" Height="4" Fill="{DynamicResource RailBackgroundBrush}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" />
+                                        <Line X1="2" Y1="11.5" X2="14" Y2="11.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Ellipse Canvas.Left="3.2" Canvas.Top="9.5" Width="4" Height="4" Fill="{DynamicResource RailBackgroundBrush}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" />
+                                    </Canvas>
+                                    <TextBlock Text="Настройки" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
 
-                <!-- TAB 1: BATTERY & ODOMETER -->
-                <ScrollViewer x:Name="PanelBattery" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <!-- Primary Focal Point: Live Battery Telemetry -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="22,20">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-
-                                <!-- Status Header Row -->
-                                <Grid Grid.Row="0" Margin="0,0,0,16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <TextBlock x:Name="TxtConnectionTitle"
-                                               Text="Опрос подключения..."
-                                               FontSize="14" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Path x:Name="IconBadgeCharging"
-                                              Width="10" Height="13"
-                                              Stretch="Uniform"
-                                              Margin="0,0,6,0"
-                                              Fill="{DynamicResource StatusOkBrush}"
-                                              Data="M7,1 L1,8 L5,8 L4,13 L10,6 L6,6 Z"
-                                              Visibility="Collapsed" />
-                                        <Ellipse x:Name="IconBadgeDot"
+                        <!-- Rail Footer: Live Hardware Status + Theme Switch -->
+                        <StackPanel Grid.Row="2" Margin="10,0,10,12">
+                            <Border Background="{DynamicResource CardBackgroundBrush}"
+                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="11,9"
+                                    Margin="0,0,0,10">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="IconRailDot"
                                                  Width="7" Height="7"
-                                                 Fill="{DynamicResource StatusOkBrush}"
-                                                 Margin="0,0,6,0" />
-                                        <TextBlock x:Name="TxtBatteryStatusSmall"
-                                                   Text="Подключение"
-                                                   FontSize="12.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource StatusOkBrush}" />
+                                                 Fill="{DynamicResource TextMutedBrush}"
+                                                 Margin="0,0,7,0"
+                                                 VerticalAlignment="Center" />
+                                        <TextBlock x:Name="TxtRailBattery"
+                                                   Text="Опрос мыши..."
+                                                   FontSize="12" FontWeight="SemiBold"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                </Grid>
-
-                                <!-- Tabular Hero Readout -->
-                                <Grid Grid.Row="1" Margin="0,0,0,18">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <TextBlock x:Name="TxtBatteryPercent"
-                                               Text="--%"
-                                               FontSize="54" FontWeight="SemiBold"
+                                    <TextBlock x:Name="TxtRailDpi"
+                                               Text="800 DPI · Ступень 2"
+                                               FontSize="11"
                                                Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Bottom"
-                                               Margin="0,-6,22,0" />
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="14,3,0,0" />
+                                </StackPanel>
+                            </Border>
 
-                                    <TextBlock x:Name="TxtBatteryModeDesc" Grid.Column="1"
-                                               Text="Определение статуса кабеля и батареи..."
-                                               FontSize="13" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               VerticalAlignment="Bottom"
-                                               Margin="0,0,0,9" />
-                                </Grid>
-
-                                <!-- Battery Gauge -->
-                                <StackPanel Grid.Row="2">
-                                    <Grid x:Name="ProgTrackGrid" Height="8" SnapsToDevicePixels="True" SizeChanged="ProgTrackGrid_SizeChanged">
-                                        <Border Background="{DynamicResource TrackBrush}" CornerRadius="4" />
-                                        <Border x:Name="BatteryBarFill"
-                                                HorizontalAlignment="Left"
-                                                CornerRadius="4"
-                                                Background="{DynamicResource StatusOkBrush}"
-                                                Width="0" />
+                            <Grid Margin="4,0,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="v1.1.5"
+                                           FontSize="11"
+                                           Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                                <Button x:Name="BtnThemeToggle" Grid.Column="1"
+                                        Style="{StaticResource WindowControlButtonStyle}"
+                                        ToolTip="Переключить тему"
+                                        Click="BtnThemeToggle_Click">
+                                    <Grid Width="14" Height="14">
+                                        <Path x:Name="IconThemeMoon"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.4"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Stretch="Uniform"
+                                              Data="M11.5,8.2 A5.2,5.2 0 1,1 5.8,2.5 A4.1,4.1 0 0,0 11.5,8.2 Z" />
+                                        <Path x:Name="IconThemeSun"
+                                              Visibility="Collapsed"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.4"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Stretch="Uniform"
+                                              Data="M7,4.2 A2.8,2.8 0 1,0 7,9.8 A2.8,2.8 0 1,0 7,4.2 M7,1 L7,2.4 M7,11.6 L7,13 M1,7 L2.4,7 M11.6,7 L13,7 M2.8,2.8 L3.8,3.8 M10.2,10.2 L11.2,11.2 M11.2,2.8 L10.2,3.8 M3.8,10.2 L2.8,11.2" />
                                     </Grid>
-                                    <Grid Margin="0,8,0,0">
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- RIGHT WORKSPACE -->
+                <Grid Grid.Column="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="52" /> <!-- Workspace Header + Window Controls -->
+                        <RowDefinition Height="*" />  <!-- Active Tab Content -->
+                    </Grid.RowDefinitions>
+
+                    <!-- Draggable Workspace Title Bar -->
+                    <Border Grid.Row="0"
+                            Background="Transparent"
+                            MouseDown="TitleBar_MouseDown">
+                        <Grid Margin="24,0,14,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock x:Name="TxtPageTitle"
+                                       Text="Батарея и ресурс"
+                                       FontSize="16" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource WindowControlButtonStyle}"
+                                        Margin="0,0,2,0"
+                                        ToolTip="Свернуть"
+                                        Click="BtnMinimize_Click">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.4"
+                                          Width="10" Height="10"
+                                          Data="M0,5 L10,5" />
+                                </Button>
+
+                                <Button Style="{StaticResource WindowCloseButtonStyle}"
+                                        ToolTip="Закрыть"
+                                        Click="BtnClose_Click">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Width="10" Height="10"
+                                          Data="M1,1 L9,9 M9,1 L1,9" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Active View Container -->
+                    <Grid Grid.Row="1" Margin="24,0,24,18">
+
+                        <!-- TAB 1: BATTERY & ODOMETER -->
+                        <ScrollViewer x:Name="PanelBattery" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <!-- Asymmetric Hardware Hero Card -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="22,20">
+                                    <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="138" />
+                                            <ColumnDefinition Width="33" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Minimalist Top-Down IO Nova SE Vector Silhouette -->
+                                        <StackPanel Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Canvas Width="80" Height="124" HorizontalAlignment="Center">
+                                                <!-- Side Buttons (Mouse 4 / Mouse 5) -->
+                                                <Rectangle Canvas.Left="7.5" Canvas.Top="43" Width="3" Height="13" RadiusX="1.2" RadiusY="1.2"
+                                                           Fill="{DynamicResource ControlBorderBrush}" />
+                                                <Rectangle Canvas.Left="7.5" Canvas.Top="59" Width="3" Height="13" RadiusX="1.2" RadiusY="1.2"
+                                                           Fill="{DynamicResource ControlBorderBrush}" />
+
+                                                <!-- Ergonomic Mouse Body Shell -->
+                                                <Path Fill="{DynamicResource HeaderBackgroundBrush}"
+                                                      Stroke="{DynamicResource ControlBorderBrush}"
+                                                      StrokeThickness="1.5"
+                                                      Data="M 40,6 C 55,6 66,14 68,32 C 70,50 67,62 68,78 C 69,102 58,118 40,118 C 22,118 11,102 12,78 C 13,62 10,50 12,32 C 14,14 25,6 40,6 Z" />
+
+                                                <!-- LMB / RMB Split Seam -->
+                                                <Path Stroke="{DynamicResource CardBorderBrush}" StrokeThickness="1.2"
+                                                      Data="M 40,7 L 40,46 M 13,46 Q 40,49.5 67,46" />
+
+                                                <!-- Scroll Wheel Housing -->
+                                                <Rectangle Canvas.Left="36" Canvas.Top="18" Width="8" Height="21" RadiusX="4" RadiusY="4"
+                                                           Fill="{DynamicResource CardBackgroundBrush}"
+                                                           Stroke="{DynamicResource ControlBorderBrush}"
+                                                           StrokeThickness="1.2" />
+                                                <Line X1="40" Y1="23" X2="40" Y2="34"
+                                                      Stroke="{DynamicResource TextMutedBrush}"
+                                                      StrokeThickness="1.5"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+
+                                                <!-- Live DPI / Charge LED Indicator -->
+                                                <Rectangle x:Name="MouseSilhouetteLed"
+                                                           Canvas.Left="37" Canvas.Top="52"
+                                                           Width="6" Height="6" RadiusX="3" RadiusY="3"
+                                                           Fill="{DynamicResource TextMutedBrush}" />
+
+                                                <!-- Subtle Palm Detail Mark -->
+                                                <Line X1="34" Y1="95" X2="46" Y2="95"
+                                                      Stroke="{DynamicResource ControlBorderBrush}"
+                                                      Opacity="0.45"
+                                                      StrokeThickness="1.3"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+
+                                            <!-- Live Status Pill -->
+                                            <Border Background="{DynamicResource HeaderBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="12"
+                                                    Padding="10,4"
+                                                    Margin="0,12,0,0"
+                                                    HorizontalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Path x:Name="IconBadgeCharging"
+                                                          Width="9" Height="12"
+                                                          Stretch="Uniform"
+                                                          Margin="0,0,5,0"
+                                                          Fill="{DynamicResource StatusOkBrush}"
+                                                          Data="M7,1 L1,8 L5,8 L4,13 L10,6 L6,6 Z"
+                                                          Visibility="Collapsed" />
+                                                    <Ellipse x:Name="IconBadgeDot"
+                                                             Width="6.5" Height="6.5"
+                                                             Fill="{DynamicResource StatusOkBrush}"
+                                                             Margin="0,0,6,0" />
+                                                    <TextBlock x:Name="TxtBatteryStatusSmall"
+                                                               Text="Подключение"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource StatusOkBrush}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <!-- Vertical Hairline -->
+                                        <Border Grid.Column="1"
+                                                Width="1"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,4"
+                                                Background="{DynamicResource CardBorderBrush}" />
+
+                                        <!-- Right Telemetry Column -->
+                                        <Grid Grid.Column="2" VerticalAlignment="Center">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock x:Name="TxtConnectionTitle" Grid.Row="0"
+                                                       Text="Опрос подключения..."
+                                                       FontSize="13" FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+
+                                            <TextBlock x:Name="TxtBatteryPercent" Grid.Row="1"
+                                                       Text="--%"
+                                                       FontSize="56" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       Margin="0,2,0,0" />
+
+                                            <TextBlock x:Name="TxtBatteryModeDesc" Grid.Row="2"
+                                                       Text="Определение статуса кабеля и батареи..."
+                                                       FontSize="12.5" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="0,4,0,20" />
+
+                                            <StackPanel Grid.Row="3">
+                                                <Grid x:Name="ProgTrackGrid" Height="8" SnapsToDevicePixels="True" SizeChanged="ProgTrackGrid_SizeChanged">
+                                                    <Border Background="{DynamicResource TrackBrush}" CornerRadius="4" />
+                                                    <Border x:Name="BatteryBarFill"
+                                                            HorizontalAlignment="Left"
+                                                            CornerRadius="4"
+                                                            Background="{DynamicResource StatusOkBrush}"
+                                                            Width="0" />
+                                                </Grid>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="0%" FontSize="11" Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="Мониторинг контроллера в реальном времени"
+                                                               FontSize="11" HorizontalAlignment="Center"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                    <TextBlock Grid.Column="2" Text="100%" FontSize="11" Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Switch Lifespan & Odometer -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Margin="0,12,0,0"
+                                        Padding="20,16">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Ресурс переключателей Huano 80M"
+                                                       FontSize="13.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <Button x:Name="BtnResetSessionClicks" Grid.Column="1"
+                                                    Style="{StaticResource ModernButtonStyle}"
+                                                    Padding="10,4" FontSize="11.5"
+                                                    ToolTip="Сбросить статистику нажатий текущей сессии"
+                                                    Click="BtnResetSessionClicks_Click"
+                                                    Content="Сброс сессии" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="1" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                                <TextBlock Text="Общий пробег"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                                <TextBlock x:Name="TxtTotalClicksVal"
+                                                           Text="0 кликов"
+                                                           FontSize="20" FontWeight="SemiBold"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                                <TextBlock x:Name="TxtLifespanUsedVal"
+                                                           Text="0.000% ресурса (80 млн)"
+                                                           FontSize="11.5"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+
+                                            <Border Grid.Column="1" Background="{DynamicResource CardBorderBrush}" />
+
+                                            <StackPanel Grid.Column="2" Margin="16,0,0,0">
+                                                <TextBlock Text="Текущая сессия"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                                <TextBlock x:Name="TxtSessionClicksVal"
+                                                           Text="0 кликов"
+                                                           FontSize="20" FontWeight="SemiBold"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                                <TextBlock x:Name="TxtSessionBreakdownVal"
+                                                           Text="ЛКМ: 0 · ПКМ: 0"
+                                                           FontSize="11.5"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Grid Height="4" SnapsToDevicePixels="True" x:Name="LifespanTrackGrid" SizeChanged="LifespanTrackGrid_SizeChanged">
+                                            <Border Background="{DynamicResource TrackBrush}" CornerRadius="2" />
+                                            <Border x:Name="LifespanBarFill"
+                                                    HorizontalAlignment="Left"
+                                                    CornerRadius="2"
+                                                    Background="{DynamicResource AccentHighlightBrush}"
+                                                    Width="0" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Quiet Hardware Spec Line -->
+                                <TextBlock Text="IO by Red Square Nova SE · PixArt PAW3311 (12 000 DPI) · 2.4G / Type-C"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="2,10,0,0" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- TAB 2: SENSOR & DPI -->
+                        <ScrollViewer x:Name="PanelSensor" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="20,18">
+                                    <StackPanel>
+                                        <!-- Header + Live Active Hardware Badge -->
+                                        <Grid Margin="0,0,0,16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Ступени DPI сенсора"
+                                                           FontSize="13.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="PixArt PAW3311 · 100..12 000 DPI (шаг 50 до 10 000, далее 100)"
+                                                           FontSize="11.5" Margin="0,2,0,0"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                            </StackPanel>
+
+                                            <Border Grid.Column="1"
+                                                    Background="{DynamicResource HeaderBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="10,5"
+                                                    VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="DotActiveSummary"
+                                                             Width="7" Height="7"
+                                                             Fill="#FF0000"
+                                                             Margin="0,0,7,0" />
+                                                    <TextBlock x:Name="TxtActiveDpiSummary"
+                                                               Text="Ступень 2 · 800 DPI"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- 6 DPI Stage Tiles with Inset Rounded Hardware LED Pills -->
+                                        <Grid Margin="0,0,0,20">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Button x:Name="CardStage1" Grid.Column="0" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="1">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage1" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#FFFF00" Margin="0,0,0,9" />
+                                                    <TextBlock Text="1" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi1" Text="400" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="CardStage2" Grid.Column="2" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="2">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage2" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#FF0000" Margin="0,0,0,9" />
+                                                    <TextBlock Text="2" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi2" Text="800" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="CardStage3" Grid.Column="4" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="3">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage3" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#00FF00" Margin="0,0,0,9" />
+                                                    <TextBlock Text="3" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi3" Text="1600" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="CardStage4" Grid.Column="6" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="4">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage4" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#0000FF" Margin="0,0,0,9" />
+                                                    <TextBlock Text="4" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi4" Text="3200" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="CardStage5" Grid.Column="8" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="5">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage5" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#00FFFF" Margin="0,0,0,9" />
+                                                    <TextBlock Text="5" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi5" Text="6400" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="CardStage6" Grid.Column="10" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="6">
+                                                <StackPanel Margin="6,12,6,11" HorizontalAlignment="Center">
+                                                    <Rectangle x:Name="DotStage6" Width="22" Height="4" RadiusX="2" RadiusY="2" Fill="#FF00FF" Margin="0,0,0,9" />
+                                                    <TextBlock Text="6" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtStageDpi6" Text="12000" FontSize="15.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,1" />
+                                                    <TextBlock Text="DPI" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+
+                                        <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,16" />
+
+                                        <!-- Precision Slider -->
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="TxtSelectedStageTitle"
+                                                       Text="Настройка ступени 2"
+                                                       FontSize="12.5" FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock x:Name="TxtCurrentStageDpiVal" Grid.Column="1"
+                                                       Text="800 DPI" FontSize="18" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <Slider x:Name="SliderDpi"
+                                                Style="{StaticResource ModernSliderStyle}"
+                                                Minimum="100" Maximum="12000" SmallChange="50" LargeChange="200"
+                                                IsSnapToTickEnabled="True"
+                                                Value="800" Margin="0,0,0,14"
+                                                ValueChanged="SliderDpi_ValueChanged" />
+
+                                        <!-- Unified Full-Width Segmented DPI Presets -->
+                                        <Border Background="{DynamicResource HeaderBackgroundBrush}"
+                                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="3">
+                                            <UniformGrid x:Name="GridDpiPresets" Columns="8">
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="400" Click="BtnDpiPreset_Click" Tag="400" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="800" Click="BtnDpiPreset_Click" Tag="800" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="1200" Click="BtnDpiPreset_Click" Tag="1200" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="1600" Click="BtnDpiPreset_Click" Tag="1600" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="2400" Click="BtnDpiPreset_Click" Tag="2400" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="3200" Click="BtnDpiPreset_Click" Tag="3200" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="6400" Click="BtnDpiPreset_Click" Tag="6400" />
+                                                <Button Style="{StaticResource DpiPresetChipStyle}" Content="12000" Click="BtnDpiPreset_Click" Tag="12000" />
+                                            </UniformGrid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Clean Hardware Commit Footer -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Margin="0,12,0,0"
+                                        Padding="20,14">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="0%" FontSize="11.5" Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="Мониторинг контроллера в реальном времени"
-                                                   FontSize="11.5" HorizontalAlignment="Center"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Grid.Column="2" Text="100%" FontSize="11.5" Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock x:Name="TxtSensorApplyStatus"
+                                                       Text="Все изменения сохранены."
+                                                       FontSize="12.5" FontWeight="Medium"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock Text="Запись во встроенную память мыши."
+                                                       FontSize="11.5" Margin="0,2,0,0"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="BtnResetSensorDefaults"
+                                                    Style="{StaticResource ModernButtonStyle}"
+                                                    Content="Сброс"
+                                                    Margin="0,0,8,0"
+                                                    ToolTip="Сбросить память мыши к заводским настройкам (400..12000 DPI)"
+                                                    Click="BtnResetSensorDefaults_Click" />
+                                            <Button x:Name="BtnApplySensor"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    Content="Применить в мышь"
+                                                    ToolTip="Записать настроенные ступени DPI в микроконтроллер мыши"
+                                                    Click="BtnApplySensor_Click" />
+                                        </StackPanel>
                                     </Grid>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <!-- Switch Lifespan & Odometer (Unified Flat Split, No Nested Boxes) -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Margin="0,14,0,0"
-                                Padding="22,18">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Ресурс переключателей"
-                                               FontSize="14" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <Button x:Name="BtnResetSessionClicks" Grid.Column="1"
-                                            Style="{StaticResource ModernButtonStyle}"
-                                            Padding="10,4" FontSize="11.5"
-                                            ToolTip="Сбросить статистику нажатий текущей сессии"
-                                            Click="BtnResetSessionClicks_Click"
-                                            Content="Сброс сессии" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="1" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Margin="0,0,18,0">
-                                        <TextBlock Text="Общий пробег"
-                                                   FontSize="12"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock x:Name="TxtTotalClicksVal"
-                                                   Text="0 кликов"
-                                                   FontSize="22" FontWeight="SemiBold"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   Margin="0,3,0,0" />
-                                        <TextBlock x:Name="TxtLifespanUsedVal"
-                                                   Text="0.000% ресурса (80 млн)"
-                                                   FontSize="12"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   Margin="0,3,0,0" />
-                                    </StackPanel>
-
-                                    <Border Grid.Column="1" Background="{DynamicResource CardBorderBrush}" />
-
-                                    <StackPanel Grid.Column="2" Margin="18,0,0,0">
-                                        <TextBlock Text="Текущая сессия"
-                                                   FontSize="12"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock x:Name="TxtSessionClicksVal"
-                                                   Text="0 кликов"
-                                                   FontSize="22" FontWeight="SemiBold"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   Margin="0,3,0,0" />
-                                        <TextBlock x:Name="TxtSessionBreakdownVal"
-                                                   Text="ЛКМ: 0 · ПКМ: 0"
-                                                   FontSize="12"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                                   Margin="0,3,0,0" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid Height="4" SnapsToDevicePixels="True" x:Name="LifespanTrackGrid" SizeChanged="LifespanTrackGrid_SizeChanged">
-                                    <Border Background="{DynamicResource TrackBrush}" CornerRadius="2" />
-                                    <Border x:Name="LifespanBarFill"
-                                            HorizontalAlignment="Left"
-                                            CornerRadius="2"
-                                            Background="{DynamicResource AccentHighlightBrush}"
-                                            Width="0" />
-                                </Grid>
+                                </Border>
                             </StackPanel>
-                        </Border>
+                        </ScrollViewer>
 
-                        <!-- Quiet Hardware Spec Strip (Replaces 4-Tile Marketing Grid) -->
-                        <TextBlock Text="IO by Red Square Nova SE · PixArt PAW3311 (12 000 DPI) · Huano 80M · 2.4G / Type-C"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="2,14,0,0" />
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- TAB 2: SENSOR & DPI -->
-                <ScrollViewer x:Name="PanelSensor" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="20,18">
+                        <!-- TAB 3: AUTO-CLICKER -->
+                        <ScrollViewer x:Name="PanelClicker" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
-                                <!-- Header + Live Active Stage -->
-                                <Grid Margin="0,0,0,16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Профили DPI сенсора"
-                                                   FontSize="14.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="PixArt PAW3311 · 100..12 000 DPI (шаг 50 до 10 000, далее 100)"
-                                                   FontSize="12" Margin="0,3,0,0"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                    </StackPanel>
-                                    <TextBlock x:Name="TxtActiveDpiSummary" Grid.Column="1"
-                                               Text="Ступень 2: 800 DPI"
-                                               FontSize="13" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource AccentHighlightBrush}"
-                                               VerticalAlignment="Center" />
-                                </Grid>
-
-                                <!-- 6 Keyboard-Accessible DPI Stage Tiles -->
-                                <Grid Margin="0,0,0,20">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Button x:Name="CardStage1" Grid.Column="0" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="1">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage1" Height="3" Fill="#FFFF00" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="1" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi1" Text="400" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="20,18">
+                                    <StackPanel>
+                                        <!-- Master Row -->
+                                        <Grid Margin="0,0,0,16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="Автокликер ЛКМ"
+                                                               FontSize="14" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="TxtClickerStatus"
+                                                               Text="Готов к работе"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               Margin="10,0,0,0"
+                                                               Foreground="{DynamicResource StatusOkBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <TextBlock Text="Имитирует повторные щелчки ЛКМ через Win32."
+                                                           FontSize="12" Margin="0,3,0,0"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
                                             </StackPanel>
-                                        </StackPanel>
-                                    </Button>
+                                            <CheckBox x:Name="ChkClickerMaster" Grid.Column="1"
+                                                      Style="{StaticResource ModernToggleSwitchStyle}"
+                                                      IsChecked="True"
+                                                      Checked="ChkClickerMaster_Changed" Unchecked="ChkClickerMaster_Changed" />
+                                        </Grid>
 
-                                    <Button x:Name="CardStage2" Grid.Column="2" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="2">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage2" Height="3" Fill="#FF0000" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="2" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi2" Text="800" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                        <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,16" />
+
+                                        <!-- Speed & Humanizer -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Частота нажатий"
+                                                       FontSize="13" FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock x:Name="TxtCpsVal" Grid.Column="1"
+                                                       Text="25 CPS (40 мс)"
+                                                       FontSize="13.5" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Grid>
+
+                                        <Slider x:Name="SliderCps"
+                                                Style="{StaticResource ModernSliderStyle}"
+                                                Minimum="1" Maximum="60" SmallChange="1" LargeChange="5"
+                                                Value="25" Margin="0,0,0,14"
+                                                ValueChanged="SliderCps_ValueChanged" />
+
+                                        <CheckBox x:Name="ChkHumanizer"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Humanizer (разброс интервала до ±3 мс)"
+                                                  Margin="0,0,0,16"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                                        <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,16" />
+
+                                        <!-- Trigger Key & Mode -->
+                                        <Grid Margin="0,0,0,16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <TextBlock Text="Клавиша активации"
+                                                           FontSize="13" FontWeight="Medium"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock x:Name="TxtClickerTriggerHelp"
+                                                           Text="Удерживайте триггер и ЛКМ одновременно."
+                                                           FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
                                             </StackPanel>
-                                        </StackPanel>
-                                    </Button>
+                                            <Button x:Name="BtnChangeKey" Grid.Column="1"
+                                                    Style="{StaticResource ModernButtonStyle}"
+                                                    MinWidth="116"
+                                                    ToolTip="ЛКМ: назначить клавишу. ПКМ, Delete или Backspace: сбросить к Ё ( ~ ). Esc: отмена"
+                                                    Click="BtnChangeKey_Click">
+                                                <TextBlock x:Name="TxtKeyName" Text="Ё ( ~ )" FontWeight="SemiBold" />
+                                            </Button>
+                                        </Grid>
 
-                                    <Button x:Name="CardStage3" Grid.Column="4" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="3">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage3" Height="3" Fill="#00FF00" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="3" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi3" Text="1600" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-
-                                    <Button x:Name="CardStage4" Grid.Column="6" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="4">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage4" Height="3" Fill="#0000FF" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="4" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi4" Text="3200" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-
-                                    <Button x:Name="CardStage5" Grid.Column="8" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="5">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage5" Height="3" Fill="#00FFFF" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="5" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi5" Text="6400" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-
-                                    <Button x:Name="CardStage6" Grid.Column="10" Style="{StaticResource DpiStageCardStyle}" Click="DpiStageCard_Click" Tag="6">
-                                        <StackPanel>
-                                            <Rectangle x:Name="DotStage6" Height="3" Fill="#FF00FF" />
-                                            <StackPanel Margin="6,10,6,10" HorizontalAlignment="Center">
-                                                <TextBlock Text="6" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                                <TextBlock x:Name="TxtStageDpi6" Text="12000" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,1" />
-                                                <TextBlock Text="DPI" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-
-                                <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,18" />
-
-                                <!-- Precision Slider & Presets -->
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="TxtSelectedStageTitle"
-                                               Text="Настройка ступени 2:"
-                                               FontSize="13" FontWeight="Medium"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock x:Name="TxtCurrentStageDpiVal" Grid.Column="1"
-                                               Text="800 DPI" FontSize="16" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                </Grid>
-
-                                <Slider x:Name="SliderDpi"
-                                        Style="{StaticResource ModernSliderStyle}"
-                                        Minimum="100" Maximum="12000" SmallChange="50" LargeChange="200"
-                                        IsSnapToTickEnabled="True"
-                                        Value="800" Margin="0,0,0,14"
-                                        ValueChanged="SliderDpi_ValueChanged" />
-
-                                <WrapPanel Orientation="Horizontal">
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="400" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="400" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="800" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="800" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="1200" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="1200" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="1600" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="1600" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="2400" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="2400" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="3200" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="3200" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="6400" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="BtnDpiPreset_Click" Tag="6400" />
-                                    <Button Style="{StaticResource ModernButtonStyle}" Content="12000" Padding="11,4" FontSize="11.5" Click="BtnDpiPreset_Click" Tag="12000" />
-                                </WrapPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Action Footer -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Margin="0,12,0,0"
-                                Padding="20,14">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="TxtSensorApplyStatus"
-                                               Text="Все изменения сохранены."
-                                               FontSize="12.5" FontWeight="Medium"
-                                               TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock Text="Профили и цвета записываются во встроенную память мыши."
-                                               FontSize="11.5" Margin="0,2,0,0"
-                                               Foreground="{DynamicResource TextMutedBrush}" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="BtnResetSensorDefaults"
-                                            Style="{StaticResource ModernButtonStyle}"
-                                            Content="Сброс"
-                                            Margin="0,0,8,0"
-                                            ToolTip="Сбросить память мыши к заводским настройкам (400..12000 DPI)"
-                                            Click="BtnResetSensorDefaults_Click" />
-                                    <Button x:Name="BtnApplySensor"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            Content="Применить в мышь"
-                                            ToolTip="Записать настроенные ступени DPI в микроконтроллер мыши"
-                                            Click="BtnApplySensor_Click" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- TAB 3: AUTO-CLICKER -->
-                <ScrollViewer x:Name="PanelClicker" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <!-- Unified Configuration Surface -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="20,18">
-                            <StackPanel>
-                                <!-- Master Row -->
-                                <Grid Margin="0,0,0,16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Автокликер ЛКМ"
-                                                       FontSize="14.5" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                       VerticalAlignment="Center" />
-                                            <TextBlock x:Name="TxtClickerStatus"
-                                                       Text="Готов к работе"
-                                                       FontSize="12.5" FontWeight="SemiBold"
-                                                       Margin="10,0,0,0"
-                                                       Foreground="{DynamicResource StatusOkBrush}"
-                                                       VerticalAlignment="Center" />
+                                            <RadioButton x:Name="RadioModeHold"
+                                                         Style="{StaticResource ModernRadioButtonStyle}"
+                                                         Content="Удержание (Hold)"
+                                                         IsChecked="True"
+                                                         Margin="0,0,24,0"
+                                                         Checked="RadioMode_Checked" />
+                                            <RadioButton x:Name="RadioModeToggle"
+                                                         Style="{StaticResource ModernRadioButtonStyle}"
+                                                         Content="Переключатель (Toggle)"
+                                                         Checked="RadioMode_Checked" />
                                         </StackPanel>
-                                        <TextBlock Text="Имитирует повторные щелчки ЛКМ через Win32."
-                                                   FontSize="12" Margin="0,3,0,0"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
                                     </StackPanel>
-                                    <CheckBox x:Name="ChkClickerMaster" Grid.Column="1"
-                                              Style="{StaticResource ModernToggleSwitchStyle}"
-                                              IsChecked="True"
-                                              Checked="ChkClickerMaster_Changed" Unchecked="ChkClickerMaster_Changed" />
-                                </Grid>
+                                </Border>
 
-                                <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,16" />
+                                <!-- Compact Click Test Bar -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Margin="0,12,0,0"
+                                        Padding="20,14">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock Text="Проверка кликера"
+                                                       FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock x:Name="TxtClickerTestHelp"
+                                                       Text="Удерживайте триггер и ЛКМ на кнопке."
+                                                       FontSize="12" Margin="0,2,0,0"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </StackPanel>
 
-                                <!-- Speed & Humanizer -->
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Частота нажатий"
-                                               FontSize="13" FontWeight="Medium"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock x:Name="TxtCpsVal" Grid.Column="1"
-                                               Text="25 CPS (40 мс)"
-                                               FontSize="13.5" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                </Grid>
+                                        <Button x:Name="BtnTestClick" Grid.Column="1"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                MinWidth="148" Margin="0,0,8,0"
+                                                Click="BtnTestClick_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="Тест: " FontSize="12.5" />
+                                                <TextBlock x:Name="TxtTestClickCount" Text="0" FontSize="13" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
+                                            </StackPanel>
+                                        </Button>
 
-                                <Slider x:Name="SliderCps"
-                                        Style="{StaticResource ModernSliderStyle}"
-                                        Minimum="1" Maximum="60" SmallChange="1" LargeChange="5"
-                                        Value="25" Margin="0,0,0,14"
-                                        ValueChanged="SliderCps_ValueChanged" />
-
-                                <CheckBox x:Name="ChkHumanizer"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Humanizer (разброс интервала до ±3 мс)"
-                                          Margin="0,0,0,16"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-
-                                <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,0,0,16" />
-
-                                <!-- Trigger Key & Mode -->
-                                <Grid Margin="0,0,0,16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="Клавиша активации"
-                                                   FontSize="13" FontWeight="Medium"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock x:Name="TxtClickerTriggerHelp"
-                                                   Text="Удерживайте триггер и ЛКМ одновременно."
-                                                   FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
-                                    </StackPanel>
-                                    <Button x:Name="BtnChangeKey" Grid.Column="1"
-                                            Style="{StaticResource ModernButtonStyle}"
-                                            MinWidth="112"
-                                            ToolTip="ЛКМ: назначить клавишу. ПКМ, Delete или Backspace: сбросить к Ё ( ~ ). Esc: отмена"
-                                            Click="BtnChangeKey_Click">
-                                        <TextBlock x:Name="TxtKeyName" Text="Ё ( ~ )" FontWeight="SemiBold" />
-                                    </Button>
-                                </Grid>
-
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="RadioModeHold"
-                                                 Style="{StaticResource ModernRadioButtonStyle}"
-                                                 Content="Удержание (Hold)"
-                                                 IsChecked="True"
-                                                 Margin="0,0,24,0"
-                                                 Checked="RadioMode_Checked" />
-                                    <RadioButton x:Name="RadioModeToggle"
-                                                 Style="{StaticResource ModernRadioButtonStyle}"
-                                                 Content="Переключатель (Toggle)"
-                                                 Checked="RadioMode_Checked" />
-                                </StackPanel>
+                                        <Button x:Name="BtnResetTestClick" Grid.Column="2"
+                                                Style="{StaticResource ModernButtonStyle}"
+                                                Content="Сброс"
+                                                Click="BtnResetTestClick_Click" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
-                        </Border>
+                        </ScrollViewer>
 
-                        <!-- Compact Click Test Strip -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Margin="0,12,0,0"
-                                Padding="20,14">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                                    <TextBlock Text="Проверка кликера"
-                                               FontSize="13" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock x:Name="TxtClickerTestHelp"
-                                               Text="Удерживайте триггер и ЛКМ на кнопке."
-                                               FontSize="12" Margin="0,2,0,0"
-                                               Foreground="{DynamicResource TextMutedBrush}" />
-                                </StackPanel>
-
-                                <Button x:Name="BtnTestClick" Grid.Column="1"
-                                        Style="{StaticResource AccentButtonStyle}"
-                                        MinWidth="152" Margin="0,0,8,0"
-                                        Click="BtnTestClick_Click">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Тест: " FontSize="12.5" />
-                                        <TextBlock x:Name="TxtTestClickCount" Text="0" FontSize="13" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
-                                    </StackPanel>
-                                </Button>
-
-                                <Button x:Name="BtnResetTestClick" Grid.Column="2"
-                                        Style="{StaticResource ModernButtonStyle}"
-                                        Content="Сброс"
-                                        Click="BtnResetTestClick_Click" />
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- TAB 4: SETTINGS -->
-                <ScrollViewer x:Name="PanelSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="0,0,0,8">
-                        <!-- Appearance & System -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="20,16">
-                            <StackPanel>
-                                <TextBlock Text="Интерфейс и система"
-                                           FontSize="13.5" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,0,12" />
-
-                                <Grid Margin="0,0,0,14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Тема оформления"
-                                               FontSize="13" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                        <RadioButton x:Name="RadioThemeDark"
-                                                     Style="{StaticResource ModernRadioButtonStyle}"
-                                                     Content="Тёмная"
-                                                     IsChecked="True"
-                                                     Margin="0,0,18,0"
-                                                     Checked="RadioTheme_Checked" />
-                                        <RadioButton x:Name="RadioThemeLight"
-                                                     Style="{StaticResource ModernRadioButtonStyle}"
-                                                     Content="Светлая"
-                                                     Checked="RadioTheme_Checked" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <CheckBox x:Name="ChkStartup"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Запускать Mouse Control вместе с Windows"
-                                          Margin="0,0,0,10"
-                                          Checked="ChkStartup_Changed" Unchecked="ChkStartup_Changed" />
-
-                                <CheckBox x:Name="ChkMinimizeOnClose"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Сворачивать в трей при закрытии окна"
-                                          IsChecked="True"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Anti-Double-Click Filter -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Margin="0,12,0,0"
-                                Padding="20,16">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <TextBlock Text="Фильтр дребезга (Анти-даблклик)"
+                        <!-- TAB 4: SETTINGS -->
+                        <ScrollViewer x:Name="PanelSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,10,6">
+                                <!-- Appearance & System -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="20,16">
+                                    <StackPanel>
+                                        <TextBlock Text="Интерфейс и система"
                                                    FontSize="13.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Отсекает повторные ложные замыкания контактов без задержки первого клика."
-                                                   FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   Margin="0,0,0,12" />
+
+                                        <Grid Margin="0,0,0,14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Тема оформления"
+                                                       FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                <RadioButton x:Name="RadioThemeDark"
+                                                             Style="{StaticResource ModernRadioButtonStyle}"
+                                                             Content="Тёмная"
+                                                             IsChecked="True"
+                                                             Margin="0,0,18,0"
+                                                             Checked="RadioTheme_Checked" />
+                                                <RadioButton x:Name="RadioThemeLight"
+                                                             Style="{StaticResource ModernRadioButtonStyle}"
+                                                             Content="Светлая"
+                                                             Checked="RadioTheme_Checked" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <CheckBox x:Name="ChkStartup"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Запускать Mouse Control вместе с Windows"
+                                                  Margin="0,0,0,10"
+                                                  Checked="ChkStartup_Changed" Unchecked="ChkStartup_Changed" />
+
+                                        <CheckBox x:Name="ChkMinimizeOnClose"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Сворачивать в трей при закрытии окна"
+                                                  IsChecked="True"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
                                     </StackPanel>
-                                    <CheckBox x:Name="ChkDebounceMaster" Grid.Column="1"
-                                              Style="{StaticResource ModernToggleSwitchStyle}"
-                                              IsChecked="False"
-                                              Checked="ChkDebounceMaster_Changed" Unchecked="ChkDebounceMaster_Changed" />
-                                </Grid>
+                                </Border>
 
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Порог отсечения"
-                                               FontSize="12.5" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock x:Name="TxtDebounceVal" Grid.Column="1"
-                                               Text="10 мс (рекомендуется)"
-                                               FontSize="12.5" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                </Grid>
-                                <Slider x:Name="SliderDebounce"
-                                        Style="{StaticResource ModernSliderStyle}"
-                                        Minimum="5" Maximum="40" SmallChange="1" LargeChange="5"
-                                        Value="10"
-                                        ValueChanged="SliderDebounce_ValueChanged" />
+                                <!-- Anti-Double-Click Filter -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Margin="0,12,0,0"
+                                        Padding="20,16">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="Фильтр дребезга (Анти-даблклик)"
+                                                           FontSize="13.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="Отсекает повторные ложные замыкания контактов без задержки первого клика."
+                                                           FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="ChkDebounceMaster" Grid.Column="1"
+                                                      Style="{StaticResource ModernToggleSwitchStyle}"
+                                                      IsChecked="False"
+                                                      Checked="ChkDebounceMaster_Changed" Unchecked="ChkDebounceMaster_Changed" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Порог отсечения"
+                                                       FontSize="12.5" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock x:Name="TxtDebounceVal" Grid.Column="1"
+                                                       Text="10 мс (рекомендуется)"
+                                                       FontSize="12.5" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Grid>
+                                        <Slider x:Name="SliderDebounce"
+                                                Style="{StaticResource ModernSliderStyle}"
+                                                Minimum="5" Maximum="40" SmallChange="1" LargeChange="5"
+                                                Value="10"
+                                                ValueChanged="SliderDebounce_ValueChanged" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Battery Alerts -->
+                                <Border Background="{DynamicResource CardBackgroundBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Margin="0,12,0,0"
+                                        Padding="20,16">
+                                    <StackPanel>
+                                        <TextBlock Text="Уведомления о батарее"
+                                                   FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   Margin="0,0,0,12" />
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Низкий заряд"
+                                                       FontSize="12.5" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock x:Name="TxtThresh1Val" Grid.Column="1"
+                                                       Text="20%" FontSize="13" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource StatusWarnBrush}" />
+                                        </Grid>
+                                        <Slider x:Name="SliderThresh1"
+                                                Style="{StaticResource ModernSliderStyle}"
+                                                Minimum="10" Maximum="40" SmallChange="1" LargeChange="5"
+                                                Value="20" Margin="0,0,0,12"
+                                                ValueChanged="SliderThresh1_ValueChanged" />
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Критический разряд"
+                                                       FontSize="12.5" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock x:Name="TxtThresh2Val" Grid.Column="1"
+                                                       Text="10%" FontSize="13" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource StatusErrBrush}" />
+                                        </Grid>
+                                        <Slider x:Name="SliderThresh2"
+                                                Style="{StaticResource ModernSliderStyle}"
+                                                Minimum="5" Maximum="20" SmallChange="1" LargeChange="5"
+                                                Value="10" Margin="0,0,0,14"
+                                                ValueChanged="SliderThresh2_ValueChanged" />
+
+                                        <CheckBox x:Name="ChkSoundAlert"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Звуковой сигнал при низком заряде"
+                                                  Margin="0,0,0,10"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                                        <CheckBox x:Name="ChkToastAlert"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Системные уведомления Windows"
+                                                  Margin="0,0,0,10"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                                        <CheckBox x:Name="ChkFullChargeAlert"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Сообщать о зарядке до 100%"
+                                                  Margin="0,0,0,10"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                                        <CheckBox x:Name="ChkDpiAlert"
+                                                  Style="{StaticResource ModernToggleSwitchStyle}"
+                                                  Content="Уведомление при смене DPI кнопкой мыши"
+                                                  Checked="SettingChanged" Unchecked="SettingChanged" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Quiet About Footer -->
+                                <TextBlock Text="Mouse Control 1.1.5 · IO by Red Square Nova SE (PAW3311) · VID 1D57, PID FA60 / 2015"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="2,12,0,0" />
                             </StackPanel>
-                        </Border>
+                        </ScrollViewer>
 
-                        <!-- Battery Alerts -->
-                        <Border Background="{DynamicResource CardBackgroundBrush}"
-                                BorderBrush="{DynamicResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Margin="0,12,0,0"
-                                Padding="20,16">
-                            <StackPanel>
-                                <TextBlock Text="Уведомления о батарее"
-                                           FontSize="13.5" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           Margin="0,0,0,12" />
-
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Низкий заряд"
-                                               FontSize="12.5" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock x:Name="TxtThresh1Val" Grid.Column="1"
-                                               Text="20%" FontSize="13" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource StatusWarnBrush}" />
-                                </Grid>
-                                <Slider x:Name="SliderThresh1"
-                                        Style="{StaticResource ModernSliderStyle}"
-                                        Minimum="10" Maximum="40" SmallChange="1" LargeChange="5"
-                                        Value="20" Margin="0,0,0,12"
-                                        ValueChanged="SliderThresh1_ValueChanged" />
-
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Критический разряд"
-                                               FontSize="12.5" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock x:Name="TxtThresh2Val" Grid.Column="1"
-                                               Text="10%" FontSize="13" FontWeight="SemiBold"
-                                               Typography.NumeralAlignment="Tabular"
-                                               Foreground="{DynamicResource StatusErrBrush}" />
-                                </Grid>
-                                <Slider x:Name="SliderThresh2"
-                                        Style="{StaticResource ModernSliderStyle}"
-                                        Minimum="5" Maximum="20" SmallChange="1" LargeChange="5"
-                                        Value="10" Margin="0,0,0,14"
-                                        ValueChanged="SliderThresh2_ValueChanged" />
-
-                                <CheckBox x:Name="ChkSoundAlert"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Звуковой сигнал при низком заряде"
-                                          Margin="0,0,0,10"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-
-                                <CheckBox x:Name="ChkToastAlert"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Системные уведомления Windows"
-                                          Margin="0,0,0,10"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-
-                                <CheckBox x:Name="ChkFullChargeAlert"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Сообщать о зарядке до 100%"
-                                          Margin="0,0,0,10"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-
-                                <CheckBox x:Name="ChkDpiAlert"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="Уведомление при смене DPI кнопкой мыши"
-                                          Checked="SettingChanged" Unchecked="SettingChanged" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Quiet About Footer -->
-                        <TextBlock Text="Mouse Control 1.1.5 · IO by Red Square Nova SE (PAW3311) · VID 1D57, PID FA60 / 2015"
-                                   FontSize="11.5"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Margin="2,14,0,0" />
-                    </StackPanel>
-                </ScrollViewer>
-
+                    </Grid>
+                </Grid>
             </Grid>
-        </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </Window>
