@@ -14,15 +14,6 @@ namespace MouseControl
 {
     public partial class MainWindow : Window
     {
-        private static readonly Brush ClickerActiveBrush = CreateFrozenBrush(0xEF, 0x44, 0x44);
-
-        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
-        {
-            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-            brush.Freeze();
-            return brush;
-        }
-
         private readonly AppSettings _settings;
         private readonly SensorSettingsEditor _sensorEditor;
         private readonly DispatcherTimer _sliderSaveTimer;
@@ -158,16 +149,10 @@ namespace MouseControl
             ChkStartup.IsChecked = _settings.StartWithWindows;
             ChkMinimizeOnClose.IsChecked = _settings.MinimizeToTrayOnClose;
 
-            if (_settings.Theme.Equals("Light", StringComparison.OrdinalIgnoreCase))
-            {
-                RadioThemeLight.IsChecked = true;
-                TxtThemeIcon.Text = "☀️";
-            }
-            else
-            {
-                RadioThemeDark.IsChecked = true;
-                TxtThemeIcon.Text = "🌙";
-            }
+            bool isLight = _settings.Theme.Equals("Light", StringComparison.OrdinalIgnoreCase);
+            RadioThemeLight.IsChecked = isLight;
+            RadioThemeDark.IsChecked = !isLight;
+            UpdateThemeToggleIcon(isLight);
 
             SyncClickerState();
         }
@@ -229,7 +214,7 @@ namespace MouseControl
         private void UpdateBatteryBarVisual()
         {
             if (ProgTrackGrid == null || BatteryBarFill == null) return;
-            double trackWidth = ProgTrackGrid.ActualWidth - 2;
+            double trackWidth = ProgTrackGrid.ActualWidth;
             if (trackWidth <= 0) return;
 
             double fillWidth = Math.Clamp(trackWidth * (_currentDisplayPercent / 100.0), 0, trackWidth);
@@ -245,14 +230,14 @@ namespace MouseControl
             if (!isConnected)
             {
                 TxtBatteryPercent.Text = "--%";
-                TxtBatteryStatusSmall.Text = "В РЕЖИМЕ СНА";
+                TxtBatteryStatusSmall.Text = "Сон / отключена";
                 var mutedBrush = (Brush)FindResource("TextMutedBrush");
                 TxtBatteryStatusSmall.Foreground = mutedBrush;
                 IconBadgeCharging.Visibility = Visibility.Collapsed;
                 IconBadgeDot.Visibility = Visibility.Visible;
                 IconBadgeDot.Fill = mutedBrush;
 
-                TxtConnectionTitle.Text = "Мышь отключена или находится в режиме сна";
+                TxtConnectionTitle.Text = "Мышь отключена или в режиме сна";
                 TxtBatteryModeDesc.Text = "Пошевелите мышь или проверьте подключение";
                 SetBatteryFill(0, mutedBrush);
                 return;
@@ -262,7 +247,7 @@ namespace MouseControl
             {
                 var muted = (Brush)FindResource("TextMutedBrush");
                 TxtBatteryPercent.Text = "--%";
-                TxtBatteryStatusSmall.Text = isWired ? "КАБЕЛЬ USB • НЕТ ДАННЫХ" : "НЕТ СВЕЖИХ ДАННЫХ";
+                TxtBatteryStatusSmall.Text = isWired ? "USB · нет данных" : "Нет свежих данных";
                 TxtBatteryStatusSmall.Foreground = muted;
                 IconBadgeCharging.Visibility = isWired ? Visibility.Visible : Visibility.Collapsed;
                 IconBadgeCharging.Fill = muted;
@@ -279,20 +264,20 @@ namespace MouseControl
             if (percentage < 0)
             {
                 TxtBatteryPercent.Text = "...%";
+                var statusBrush = (Brush)FindResource("StatusOkBrush");
                 if (isWired || isCharging)
                 {
-                    TxtBatteryStatusSmall.Text = "ЗАРЯДКА ПО КАБЕЛЮ";
-                    var greenBrush = (Brush)FindResource("AccentColorBrush");
-                    TxtBatteryStatusSmall.Foreground = greenBrush;
+                    TxtBatteryStatusSmall.Text = "Зарядка по кабелю";
+                    TxtBatteryStatusSmall.Foreground = statusBrush;
                     IconBadgeCharging.Visibility = Visibility.Visible;
-                    IconBadgeCharging.Fill = greenBrush;
+                    IconBadgeCharging.Fill = statusBrush;
                     IconBadgeDot.Visibility = Visibility.Collapsed;
 
                     TxtConnectionTitle.Text = isWired ? "Мышь подключена (кабель USB)" : "Мышь подключена (2.4G Wireless)";
                     TxtBatteryModeDesc.Text = isWired
-                        ? "Режим: Проводной • Определение уровня заряда..."
-                        : "Режим: 2.4G / Зарядка • Определение уровня...";
-                    SetBatteryFill(0, greenBrush);
+                        ? "Проводной режим · Определение уровня заряда..."
+                        : "2.4G / Зарядка · Определение уровня заряда...";
+                    SetBatteryFill(0, statusBrush);
                 }
                 else
                 {
@@ -300,11 +285,10 @@ namespace MouseControl
                     TxtBatteryModeDesc.Text = "Определение уровня заряда...";
                     IconBadgeCharging.Visibility = Visibility.Collapsed;
                     IconBadgeDot.Visibility = Visibility.Visible;
-                    var greenBrush = (Brush)FindResource("AccentColorBrush");
-                    TxtBatteryStatusSmall.Text = "РАБОТАЕТ (2.4G)";
-                    TxtBatteryStatusSmall.Foreground = greenBrush;
-                    IconBadgeDot.Fill = greenBrush;
-                    SetBatteryFill(0, greenBrush);
+                    TxtBatteryStatusSmall.Text = "Активна (2.4G)";
+                    TxtBatteryStatusSmall.Foreground = statusBrush;
+                    IconBadgeDot.Fill = statusBrush;
+                    SetBatteryFill(0, statusBrush);
                 }
                 return;
             }
@@ -314,18 +298,18 @@ namespace MouseControl
 
             if (isWired || isCharging)
             {
-                TxtBatteryStatusSmall.Text = displayPercent == 100 ? "ПОЛНОСТЬЮ ЗАРЯЖЕНА" : "ЗАРЯДКА ПО КАБЕЛЮ";
-                var greenBrush = (Brush)FindResource("AccentColorBrush");
-                TxtBatteryStatusSmall.Foreground = greenBrush;
+                TxtBatteryStatusSmall.Text = displayPercent == 100 ? "Заряжена" : "Зарядка";
+                var okBrush = (Brush)FindResource("StatusOkBrush");
+                TxtBatteryStatusSmall.Foreground = okBrush;
                 IconBadgeCharging.Visibility = Visibility.Visible;
-                IconBadgeCharging.Fill = greenBrush;
+                IconBadgeCharging.Fill = okBrush;
                 IconBadgeDot.Visibility = Visibility.Collapsed;
 
                 TxtConnectionTitle.Text = isWired ? "Мышь подключена (кабель USB)" : "Мышь подключена (2.4G Wireless)";
                 TxtBatteryModeDesc.Text = isWired
-                    ? "Режим: Проводной • Питание по USB"
-                    : "Режим: 2.4G • Зарядка по кабелю";
-                SetBatteryFill(displayPercent, greenBrush);
+                    ? "Проводной режим · Питание по USB"
+                    : "Беспроводной 2.4G · Зарядка по кабелю";
+                SetBatteryFill(displayPercent, okBrush);
             }
             else
             {
@@ -333,35 +317,33 @@ namespace MouseControl
                 string hoursStr = FormatHours(hours);
 
                 TxtConnectionTitle.Text = "Мышь подключена (2.4G Wireless)";
-                TxtBatteryModeDesc.Text = $"Осталось примерно ~{hoursStr} работы (при 1000 Гц)";
+                TxtBatteryModeDesc.Text = $"Осталось около {hoursStr} работы (при 1000 Гц)";
                 IconBadgeCharging.Visibility = Visibility.Collapsed;
                 IconBadgeDot.Visibility = Visibility.Visible;
 
                 if (displayPercent > _settings.BatteryWarningThreshold1)
                 {
-                    TxtBatteryStatusSmall.Text = "РАБОТАЕТ (2.4G)";
-                    var greenBrush = (Brush)FindResource("AccentColorBrush");
-                    TxtBatteryStatusSmall.Foreground = greenBrush;
-                    IconBadgeDot.Fill = greenBrush;
-                    SetBatteryFill(displayPercent, greenBrush);
+                    TxtBatteryStatusSmall.Text = "Активна (2.4G)";
+                    var okBrush = (Brush)FindResource("StatusOkBrush");
+                    TxtBatteryStatusSmall.Foreground = okBrush;
+                    IconBadgeDot.Fill = okBrush;
+                    SetBatteryFill(displayPercent, okBrush);
                 }
                 else if (displayPercent > _settings.BatteryWarningThreshold2)
                 {
-                    TxtBatteryStatusSmall.Text = "СРЕДНИЙ ЗАРЯД";
-                    var amberBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
-                    amberBrush.Freeze();
-                    TxtBatteryStatusSmall.Foreground = amberBrush;
-                    IconBadgeDot.Fill = amberBrush;
-                    SetBatteryFill(displayPercent, amberBrush);
+                    TxtBatteryStatusSmall.Text = "Средний заряд";
+                    var warnBrush = (Brush)FindResource("StatusWarnBrush");
+                    TxtBatteryStatusSmall.Foreground = warnBrush;
+                    IconBadgeDot.Fill = warnBrush;
+                    SetBatteryFill(displayPercent, warnBrush);
                 }
                 else
                 {
-                    TxtBatteryStatusSmall.Text = "НИЗКИЙ ЗАРЯД!";
-                    var redBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
-                    redBrush.Freeze();
-                    TxtBatteryStatusSmall.Foreground = redBrush;
-                    IconBadgeDot.Fill = redBrush;
-                    SetBatteryFill(displayPercent, redBrush);
+                    TxtBatteryStatusSmall.Text = "Низкий заряд";
+                    var errBrush = (Brush)FindResource("StatusErrBrush");
+                    TxtBatteryStatusSmall.Foreground = errBrush;
+                    IconBadgeDot.Fill = errBrush;
+                    SetBatteryFill(displayPercent, errBrush);
                 }
             }
         }
@@ -394,9 +376,8 @@ namespace MouseControl
             TxtClickerStatus.Text = !_settings.ClickerEnabled ? "Отключён"
                 : clicking ? "Кликает"
                 : "Готов к работе";
-            TxtClickerStatus.Foreground = clicking
-                ? ClickerActiveBrush
-                : (Brush)FindResource(_settings.ClickerEnabled ? "AccentColorBrush" : "TextMutedBrush");
+            TxtClickerStatus.Foreground = (Brush)FindResource(
+                clicking ? "StatusErrBrush" : (_settings.ClickerEnabled ? "StatusOkBrush" : "TextMutedBrush"));
         }
 
         private void ScheduleSettingsSave()
@@ -509,17 +490,18 @@ namespace MouseControl
         {
             void ApplyTabStyle(Button btn, bool isSelected)
             {
+                btn.Background = Brushes.Transparent;
                 if (isSelected)
                 {
-                    btn.SetResourceReference(BackgroundProperty, "TabSelectedBrush");
                     btn.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
-                    btn.SetResourceReference(BorderBrushProperty, "CardBorderBrush");
+                    btn.SetResourceReference(BorderBrushProperty, "AccentHighlightBrush");
+                    btn.FontWeight = FontWeights.SemiBold;
                 }
                 else
                 {
-                    btn.SetResourceReference(BackgroundProperty, "TabUnselectedBrush");
                     btn.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
-                    btn.SetResourceReference(BorderBrushProperty, "TabUnselectedBrush");
+                    btn.BorderBrush = Brushes.Transparent;
+                    btn.FontWeight = FontWeights.Medium;
                 }
             }
 
@@ -655,6 +637,12 @@ namespace MouseControl
             SetTheme(sender == RadioThemeLight ? "Light" : "Dark");
         }
 
+        private void UpdateThemeToggleIcon(bool isLight)
+        {
+            IconThemeSun.Visibility = isLight ? Visibility.Visible : Visibility.Collapsed;
+            IconThemeMoon.Visibility = isLight ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private void SetTheme(string theme)
         {
             _settings.Theme = theme;
@@ -662,7 +650,7 @@ namespace MouseControl
             ThemeManager.ApplyTheme(theme);
 
             bool isLight = theme.Equals("Light", StringComparison.OrdinalIgnoreCase);
-            TxtThemeIcon.Text = isLight ? "☀️" : "🌙";
+            UpdateThemeToggleIcon(isLight);
             _isUpdatingThemeUi = true;
             try
             {
@@ -673,6 +661,7 @@ namespace MouseControl
 
             UpdateTabButtonsVisual();
             UpdateDpiStagesDisplay();
+            SyncClickerState();
             var d = ((App)Application.Current).MouseDriver;
             if (d != null)
             {
@@ -854,27 +843,27 @@ namespace MouseControl
             DotStage5.Fill = CreateStageBrush(draft, 4);
             DotStage6.Fill = CreateStageBrush(draft, 5);
 
-            void HighlightCard(Border card, int stageNum)
+            void HighlightCard(Button card, int stageNum)
             {
                 bool isActive = _settings.SensorActiveDpiStage == stageNum;
                 bool isSelected = _selectedDpiStage == stageNum;
 
                 if (isActive)
                 {
-                    card.SetResourceReference(Border.BackgroundProperty, "HeaderBackgroundBrush");
-                    card.SetResourceReference(Border.BorderBrushProperty, "AccentColorBrush");
-                    card.BorderThickness = new Thickness(2);
+                    card.SetResourceReference(BackgroundProperty, "HeaderBackgroundBrush");
+                    card.SetResourceReference(BorderBrushProperty, "AccentHighlightBrush");
+                    card.BorderThickness = new Thickness(1.5);
                 }
                 else if (isSelected)
                 {
-                    card.SetResourceReference(Border.BackgroundProperty, "CardHoverBrush");
-                    card.SetResourceReference(Border.BorderBrushProperty, "TextSecondaryBrush");
-                    card.BorderThickness = new Thickness(1);
+                    card.SetResourceReference(BackgroundProperty, "CardHoverBrush");
+                    card.SetResourceReference(BorderBrushProperty, "ControlBorderBrush");
+                    card.BorderThickness = new Thickness(1.5);
                 }
                 else
                 {
-                    card.SetResourceReference(Border.BackgroundProperty, "CardBackgroundBrush");
-                    card.SetResourceReference(Border.BorderBrushProperty, "CardBorderBrush");
+                    card.SetResourceReference(BackgroundProperty, "CardBackgroundBrush");
+                    card.SetResourceReference(BorderBrushProperty, "CardBorderBrush");
                     card.BorderThickness = new Thickness(1);
                 }
             }
@@ -918,9 +907,9 @@ namespace MouseControl
             UpdateSensorDraftStatus($"Мышь переключила ступень на {stage} ({_settings.SensorDpiStages[stage - 1]} DPI).");
         }
 
-        private void DpiStageCard_Click(object sender, MouseButtonEventArgs e)
+        private void DpiStageCard_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Border border && border.Tag != null && int.TryParse(border.Tag.ToString(), out int stage))
+            if (sender is FrameworkElement element && element.Tag != null && int.TryParse(element.Tag.ToString(), out int stage))
             {
                 _selectedDpiStage = stage;
                 UpdateDpiStagesDisplay();
@@ -963,7 +952,7 @@ namespace MouseControl
             else
                 TxtSensorApplyStatus.Text = confirmedStatus ?? "Все изменения сохранены.";
             TxtSensorApplyStatus.SetResourceReference(TextBlock.ForegroundProperty,
-                _hasSensorEdits || _sensorPartiallyApplied ? "TextSecondaryBrush" : "AccentColorBrush");
+                _sensorPartiallyApplied ? "StatusWarnBrush" : (_hasSensorEdits ? "TextSecondaryBrush" : "StatusOkBrush"));
         }
 
         private void BtnDpiPreset_Click(object sender, RoutedEventArgs e)

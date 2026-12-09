@@ -61,8 +61,8 @@ namespace MouseControl.Services
             _contextMenu = new ContextMenuStrip
             {
                 Renderer = new ModernDarkMenuRenderer(),
-                BackColor = Color.FromArgb(24, 24, 28),
-                ForeColor = Color.FromArgb(244, 244, 245),
+                BackColor = Color.FromArgb(21, 24, 30),
+                ForeColor = Color.FromArgb(243, 245, 248),
                 ShowImageMargin = false,
                 ShowCheckMargin = false,
                 Padding = new Padding(4, 5, 4, 5),
@@ -332,13 +332,13 @@ namespace MouseControl.Services
         {
             if (!e.Item.Selected)
             {
-                using var bgBrush = new SolidBrush(Color.FromArgb(24, 24, 28));
+                using var bgBrush = new SolidBrush(Color.FromArgb(21, 24, 30));
                 e.Graphics.FillRectangle(bgBrush, e.Item.ContentRectangle);
                 return;
             }
 
             var rect = new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2);
-            using var fillBrush = new SolidBrush(Color.FromArgb(42, 42, 48));
+            using var fillBrush = new SolidBrush(Color.FromArgb(32, 37, 48));
             using var path = CreateRoundedPath(rect, 4);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.FillPath(fillBrush, path);
@@ -346,20 +346,20 @@ namespace MouseControl.Services
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Color.FromArgb(244, 244, 245) : Color.FromArgb(161, 161, 170);
+            e.TextColor = e.Item.Enabled ? Color.FromArgb(243, 245, 248) : Color.FromArgb(138, 150, 170);
             base.OnRenderItemText(e);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             int y = e.Item.Height / 2;
-            using var pen = new Pen(Color.FromArgb(46, 46, 54));
+            using var pen = new Pen(Color.FromArgb(38, 44, 56));
             e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
         }
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            using var pen = new Pen(Color.FromArgb(46, 46, 54), 1);
+            using var pen = new Pen(Color.FromArgb(38, 44, 56), 1);
             e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
         }
 
@@ -378,14 +378,14 @@ namespace MouseControl.Services
 
     public class ModernDarkColorTable : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground => Color.FromArgb(24, 24, 28);
-        public override Color MenuBorder => Color.FromArgb(46, 46, 54);
+        public override Color ToolStripDropDownBackground => Color.FromArgb(21, 24, 30);
+        public override Color MenuBorder => Color.FromArgb(38, 44, 56);
         public override Color MenuItemBorder => Color.Transparent;
-        public override Color MenuItemSelected => Color.FromArgb(42, 42, 48);
-        public override Color ImageMarginGradientBegin => Color.FromArgb(24, 24, 28);
-        public override Color ImageMarginGradientMiddle => Color.FromArgb(24, 24, 28);
-        public override Color ImageMarginGradientEnd => Color.FromArgb(24, 24, 28);
-        public override Color SeparatorDark => Color.FromArgb(46, 46, 54);
+        public override Color MenuItemSelected => Color.FromArgb(32, 37, 48);
+        public override Color ImageMarginGradientBegin => Color.FromArgb(21, 24, 30);
+        public override Color ImageMarginGradientMiddle => Color.FromArgb(21, 24, 30);
+        public override Color ImageMarginGradientEnd => Color.FromArgb(21, 24, 30);
+        public override Color SeparatorDark => Color.FromArgb(38, 44, 56);
         public override Color SeparatorLight => Color.Transparent;
     }
 }
